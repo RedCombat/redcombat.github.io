@@ -136,7 +136,7 @@ export function parseCsvTextToInvoices(text, fileName = 'uploaded.csv') {
 /**
  * Parses a browser File object (.csv, .xlsx, .xls, .ods) and returns a normalized DocumentCheckResult.
  */
-export async function parseSpreadsheetFile(file) {
+export async function parseSpreadsheetFile(file, options = {}) {
   const name = file.name;
   const lower = name.toLowerCase();
   const ext = lower.slice(lower.lastIndexOf('.') + 1);
@@ -186,6 +186,7 @@ export async function parseSpreadsheetFile(file) {
         pageCount: 1,
         extractionSource: 'deterministic',
         status: 'red',
+        fileError: true,
         summary: 'No data rows found — make sure there is a header row and at least one row below it.',
         flags: [
           {
@@ -203,16 +204,23 @@ export async function parseSpreadsheetFile(file) {
         autoFixes: [],
         previewCrops: [],
         rows: [],
+        rawMatrix: matrix,
         rawSnippet: ''
       };
     }
 
-    const sensitiveScan = scanRowsForSensitiveData(matrix);
+    const sensitiveScan = scanRowsForSensitiveData(matrix, {
+      allowUnlabeledCardOverride: Boolean(options.allowUnlabeledCardOverride)
+    });
     if (sensitiveScan.blocked) {
-      return buildSensitiveBlockedResult(name, ext, sensitiveScan);
+      return buildSensitiveBlockedResult(name, ext, sensitiveScan, file);
     }
 
     const rows = matrixToInvoiceRows(matrix, name);
+    const headerRow = matrix[0].map((h) => String(h ?? '').trim());
+    const looksLikeInvoices = headerRow.some((h) =>
+      /(vendor|supplier|payee|invoice|inv|bill|price|total|amount|qty|quantity)/i.test(h)
+    );
     const hasMissingHeaderGuess = rows.some((r) => !r.invoice || !r.lineTotal);
 
     return {
@@ -222,11 +230,28 @@ export async function parseSpreadsheetFile(file) {
       detectedDocLabel: `Spreadsheet (${rows.length} rows)`,
       pageCount: 1,
       extractionSource: 'deterministic',
-      status: hasMissingHeaderGuess ? 'amber' : 'green',
-      summary: hasMissingHeaderGuess
-        ? `Extracted ${rows.length} rows — some rows may have missing invoice # or totals. Open Invoice Mode to review line by line.`
+      status: hasMissingHeaderGuess || !looksLikeInvoices ? 'amber' : 'green',
+      looksLikeInvoices,
+      summary: !looksLikeInvoices
+        ? `Extracted ${rows.length} rows — headers do not look like vendor invoices. Use the column mapper or inspect as a generic table.`
+        : hasMissingHeaderGuess
+        ? `Extracted ${rows.length} rows — some rows may have missing invoice # or totals.`
         : `Extracted ${rows.length} rows cleanly.`,
-      flags: hasMissingHeaderGuess
+      flags: !looksLikeInvoices
+        ? [
+            {
+              id: `sheet-noninvoice-${name}`,
+              severity: 'amber',
+              category: 'column-mapping',
+              title: `Non-invoice spreadsheet headers detected (${rows.length} rows)`,
+              reason: `Columns found: ${headerRow.slice(0, 6).join(', ')}${headerRow.length > 6 ? '…' : ''}. Map columns manually or review the rows as-is.`,
+              page: 1,
+              location: 'Sheet 1',
+              actionHint: 'Use the manual column mapper inside Vendor Invoice & Sheet Helper mode to pick which columns represent Vendor, Date, Item, Qty, Price, and Total.',
+              technicalDetails: extractionNote
+            }
+          ]
+        : hasMissingHeaderGuess
         ? [
             {
               id: `sheet-check-${name}`,
@@ -236,7 +261,7 @@ export async function parseSpreadsheetFile(file) {
               reason: 'One or more rows appear to be missing an invoice number or readable total.',
               page: 1,
               location: 'Sheet 1',
-              actionHint: 'Switch to Vendor Invoice & Sheet Helper mode to clean, edit, and verify each row.',
+              actionHint: 'Open Vendor Invoice & Sheet Helper mode to clean, edit, and verify each row.',
               technicalDetails: extractionNote
             }
           ]
@@ -251,6 +276,8 @@ export async function parseSpreadsheetFile(file) {
       ],
       previewCrops: [],
       rows,
+      rawMatrix: matrix,
+      rawHeaders: headerRow,
       rawSnippet: matrix
         .slice(0, 4)
         .map((r) => r.join(' | '))
@@ -278,6 +305,7 @@ function buildErrorResult(fileName, fileType, message) {
     pageCount: 0,
     extractionSource: 'deterministic',
     status: 'red',
+    fileError: true,
     summary: message,
     errorMessage: message,
     flags: [

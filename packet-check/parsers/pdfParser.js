@@ -111,7 +111,7 @@ function inspectAcroFormSafely(pdfDoc, PDFLib) {
 /**
  * Parses a browser PDF File into a normalized DocumentCheckResult.
  */
-export async function parsePdfFile(file) {
+export async function parsePdfFile(file, options = {}) {
   const name = file.name;
 
   if (file.size > FILE_LIMITS.pdfMaxBytes) {
@@ -229,10 +229,12 @@ export async function parsePdfFile(file) {
       const textContent = await page.getTextContent();
       const items = textContent.items || [];
       const pageText = items.map((it) => it.str || '').join(' ').trim();
-      const sensitiveScan = scanTextForSensitiveData(pageText);
+      const sensitiveScan = scanTextForSensitiveData(pageText, {
+        allowUnlabeledCardOverride: Boolean(options.allowUnlabeledCardOverride)
+      });
       if (sensitiveScan.blocked) {
         await doc.destroy();
-        return buildSensitiveBlockedResult(name, 'pdf', sensitiveScan);
+        return buildSensitiveBlockedResult(name, 'pdf', sensitiveScan, file);
       }
       totalChars += pageText.length;
 
@@ -414,6 +416,7 @@ function buildPdfError(fileName, message) {
     pageCount: 0,
     extractionSource: 'deterministic',
     status: 'red',
+    fileError: true,
     summary: message,
     errorMessage: message,
     flags: [

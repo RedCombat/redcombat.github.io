@@ -54,7 +54,11 @@ export function buildPacketDocCard(doc, bucketType, handlers) {
         el('div', null, [
           el('h3', { className: 'card-title' }, doc.fileName),
           el('div', { className: 'card-meta', style: 'margin-top:4px;' }, [
-            el('span', { className: 'badge red' }, 'Blocked — Sensitive ID Detected (Masked)')
+            el(
+              'span',
+              { className: 'badge red' },
+              doc.hardBlocked ? 'Blocked — Possible SSN (Masked)' : 'Blocked — Possible Card Pattern (Masked)'
+            )
           ])
         ])
       ])
@@ -62,12 +66,16 @@ export function buildPacketDocCard(doc, bucketType, handlers) {
     const flag = doc.flags && doc.flags[0];
     blockedCard.appendChild(
       el('div', { className: 'reason-banner red', role: 'alert' }, [
-        el('strong', null, 'Raw values hidden for your safety: '),
         flag ? flag.reason : doc.summary
       ])
     );
     blockedCard.appendChild(
-      el('p', { className: 'action-hint' }, 'Please redact Social Security numbers, Tax IDs, bank numbers, and card numbers before checking this file. Automated pattern checks can miss unusual formats or handwriting.')
+      el(
+        'p',
+        { className: 'action-hint' },
+        flag?.actionHint ||
+          'Please redact sensitive IDs before checking this file again. Automated pattern checks can miss unusual formats or handwriting.'
+      )
     );
     if (flag?.technicalDetails) {
       blockedCard.appendChild(
@@ -77,19 +85,31 @@ export function buildPacketDocCard(doc, bucketType, handlers) {
         ])
       );
     }
-    blockedCard.appendChild(
-      el('div', { className: 'card-actions' }, [
+    const blockedActions = [
+      el(
+        'button',
+        {
+          type: 'button',
+          className: 'btn btn-red-soft btn-sm',
+          onClick: () => handlers.onRemoveDoc && handlers.onRemoveDoc(doc)
+        },
+        'Remove File'
+      )
+    ];
+    if (doc.softOverrideAllowed && doc.originalFileRef && handlers.onOverrideCardCheck) {
+      blockedActions.push(
         el(
           'button',
           {
             type: 'button',
-            className: 'btn btn-red-soft btn-sm',
-            onClick: () => handlers.onRemoveDoc && handlers.onRemoveDoc(doc)
+            className: 'btn btn-secondary btn-sm',
+            onClick: () => handlers.onOverrideCardCheck(doc)
           },
-          'Remove File'
+          'Not sensitive — Check anyway (local only)'
         )
-      ])
-    );
+      );
+    }
+    blockedCard.appendChild(el('div', { className: 'card-actions' }, blockedActions));
     return blockedCard;
   }
 
@@ -120,10 +140,13 @@ export function buildPacketDocCard(doc, bucketType, handlers) {
     doc.flags.forEach((flag) => {
       const sevClass = bucketType === 'green' ? 'green' : flag.severity || bucketType;
       card.appendChild(
-        el('div', { className: `reason-banner ${sevClass}` }, [
-          el('strong', null, `${flag.title}: `),
-          flag.reason
-        ])
+        el(
+          'div',
+          { className: `reason-banner ${sevClass}` },
+          doc.isMissingChecklistDoc
+            ? [flag.reason]
+            : [el('strong', null, `${flag.title}: `), flag.reason]
+        )
       );
       if (flag.actionHint && bucketType !== 'green') {
         card.appendChild(el('p', { className: 'action-hint' }, `Suggested next step: ${flag.actionHint}`));
@@ -252,43 +275,68 @@ export function buildPacketDocCard(doc, bucketType, handlers) {
       )
     );
   } else if (bucketType === 'red') {
-    actions.appendChild(
-      el(
-        'button',
-        {
-          type: 'button',
-          className: 'btn btn-red-soft btn-sm',
-          onClick: () =>
-            handlers.onSetDocDecision(
-              doc,
-              'red',
-              'needs-signature',
-              'Marked Needs Client Signature (updated in email draft)'
-            )
-        },
-        'Needs Client Signature'
-      )
-    );
-    actions.appendChild(
-      el(
-        'button',
-        {
-          type: 'button',
-          className: 'btn btn-green btn-sm',
-          onClick: () => handlers.onSetDocDecision(doc, 'green', 'verified', 'Confirmed / resolved by human reviewer')
-        },
-        'Mark Verified / Resolved'
-      )
-    );
+    if (doc.isMissingChecklistDoc) {
+      actions.appendChild(
+        el(
+          'button',
+          {
+            type: 'button',
+            className: 'btn btn-red-soft btn-sm',
+            onClick: () =>
+              handlers.onSetDocDecision(
+                doc,
+                'red',
+                'request-doc',
+                'Marked Request Missing Doc (added to email draft)'
+              )
+          },
+          'Request Missing Doc'
+        )
+      );
+    } else if (!doc.fileError) {
+      actions.appendChild(
+        el(
+          'button',
+          {
+            type: 'button',
+            className: 'btn btn-red-soft btn-sm',
+            onClick: () =>
+              handlers.onSetDocDecision(
+                doc,
+                'red',
+                'needs-signature',
+                'Marked Needs Client Signature (updated in email draft)'
+              )
+          },
+          'Needs Client Signature'
+        )
+      );
+    }
+    if (!doc.fileError) {
+      actions.appendChild(
+        el(
+          'button',
+          {
+            type: 'button',
+            className: 'btn btn-green btn-sm',
+            onClick: () => handlers.onSetDocDecision(doc, 'green', 'verified', 'Confirmed / resolved by human reviewer')
+          },
+          'Mark Verified / Resolved'
+        )
+      );
+    }
     actions.appendChild(
       el(
         'button',
         {
           type: 'button',
           className: 'btn btn-secondary btn-sm',
-          onClick: () => handlers.onSetDocDecision(doc, 'skipped', 'not-needed', 'Marked Not Needed for this packet')
+          onClick: () =>
+            doc.fileError && handlers.onRemoveDoc
+              ? handlers.onRemoveDoc(doc)
+              : handlers.onSetDocDecision(doc, 'skipped', 'not-needed', 'Marked Not Needed for this packet')
         },
-        'Not Needed'
+        doc.fileError ? 'Remove File' : 'Not Needed'
       )
     );
   } else if (bucketType === 'green') {
@@ -317,17 +365,22 @@ export function buildPacketDocCard(doc, bucketType, handlers) {
     );
   }
 
-  // If spreadsheet was dropped in Packet mode, offer quick jump to Invoice mode
-  if (doc.rows && doc.rows.length > 0 && doc.fileType !== 'docx' && handlers.onSwitchToInvoicesWithRows) {
+  // If a spreadsheet was dropped in Real Estate Packet mode, offer a clear switch button
+  if (
+    ['csv', 'xlsx', 'xls', 'ods'].includes(doc.fileType) &&
+    doc.rows &&
+    doc.rows.length > 0 &&
+    handlers.onSwitchToInvoicesWithRows
+  ) {
     actions.appendChild(
       el(
         'button',
         {
           type: 'button',
           className: 'btn btn-primary btn-sm',
-          onClick: () => handlers.onSwitchToInvoicesWithRows(doc.rows, doc.fileName)
+          onClick: () => handlers.onSwitchToInvoicesWithRows(doc)
         },
-        `Open ${doc.rows.length} Rows in Invoice Checker`
+        'Wrong mode? Check as Spreadsheet instead'
       )
     );
   }
@@ -341,11 +394,98 @@ function buildDecisionBadge(decision) {
   const map = {
     verified: { cls: 'green', text: 'Verified by You' },
     'needs-signature': { cls: 'red', text: 'Needs Client Signature' },
+    'request-doc': { cls: 'red', text: 'Requested Missing Doc' },
     'held-back': { cls: 'red', text: 'Held Back by You' },
     'not-needed': { cls: '', text: 'Marked Not Needed' }
   };
   const info = map[decision];
   return info ? el('span', { className: `badge ${info.cls}` }, info.text) : null;
+}
+
+/**
+ * Renders a manual column mapper for spreadsheets whose headers don't match vendor invoices
+ * (e.g. weather logs, exports, or custom shop sheets).
+ */
+export function buildColumnMapperCard(sheetResult, onApplyMapping, onRemoveSheet) {
+  const headers = sheetResult.rawHeaders || [];
+  const matrix = sheetResult.rawMatrix || [];
+  const dataCount = Math.max(0, matrix.length - 1);
+
+  const card = el('div', { className: 'table-card', style: 'margin-bottom:16px;' });
+  card.appendChild(
+    el('div', { className: 'table-card-header' }, [
+      el('div', null, [
+        el('h3', { className: 'table-card-title' }, `Column Mapper — ${sheetResult.fileName} (${dataCount} rows)`),
+        el('p', { className: 'workspace-sub', style: 'margin:2px 0 0;' }, 'These headers do not look like a standard vendor invoice sheet. Pick which columns map to each field, or leave unused fields blank.')
+      ]),
+      el(
+        'button',
+        {
+          type: 'button',
+          className: 'btn btn-secondary btn-sm',
+          onClick: () => onRemoveSheet && onRemoveSheet(sheetResult.fileName)
+        },
+        'Remove File'
+      )
+    ])
+  );
+
+  const fields = [
+    { key: 'vendor', label: 'Vendor / Station / Source' },
+    { key: 'invoice', label: 'Invoice # / ID' },
+    { key: 'date', label: 'Date / Timestamp' },
+    { key: 'item', label: 'Item / Description / Text' },
+    { key: 'qty', label: 'Qty / Count' },
+    { key: 'unitPrice', label: 'Unit Price' },
+    { key: 'lineTotal', label: 'Line Total / Value' }
+  ];
+
+  const selects = {};
+  const grid = el('div', { className: 'editor-grid', style: 'padding:14px 16px 0;' });
+
+  fields.forEach((f, defaultIdx) => {
+    const sel = el('select', { className: 'mapper-select', 'aria-label': f.label });
+    sel.appendChild(el('option', { value: '-1' }, '(Not mapped)'));
+    headers.forEach((h, i) => {
+      const opt = el('option', { value: String(i) }, h || `Column ${i + 1}`);
+      if (i === defaultIdx && i < headers.length) opt.selected = true;
+      sel.appendChild(opt);
+    });
+    selects[f.key] = sel;
+    grid.appendChild(el('div', { className: 'editor-field' }, [el('label', null, f.label), sel]));
+  });
+
+  const actionRow = el('div', { className: 'card-actions', style: 'padding:10px 16px 14px;' }, [
+    el(
+      'button',
+      {
+        type: 'button',
+        className: 'btn btn-primary btn-sm',
+        onClick: () => {
+          const mapping = {};
+          fields.forEach((f) => {
+            mapping[f.key] = Number(selects[f.key].value);
+          });
+          onApplyMapping(mapping);
+        }
+      },
+      'Apply Column Mapping'
+    )
+  ]);
+
+  card.appendChild(grid);
+  card.appendChild(actionRow);
+
+  if (matrix.length >= 2) {
+    card.appendChild(
+      el('details', { className: 'tech-details', style: 'padding:0 16px 14px;' }, [
+        el('summary', null, `Preview first ${Math.min(5, dataCount)} raw rows (${headers.length} columns)`),
+        buildMiniMatrixTable(matrix.slice(0, 6))
+      ])
+    );
+  }
+
+  return card;
 }
 
 function buildMiniMatrixTable(matrix) {
