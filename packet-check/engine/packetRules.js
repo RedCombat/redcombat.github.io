@@ -57,7 +57,7 @@ export function evaluatePacket(documents, checklist = TEXAS_PACKET_CHECKLIST) {
     const normalized = {
       id: docId,
       isMissingChecklistDoc: false,
-      checklistId: matched ? matched.id : null,
+      checklistId: matched && !doc.sensitiveBlocked && !doc.fileError ? matched.id : null,
       checklistLabel: matched ? matched.shortLabel : doc.detectedDocLabel || 'Uploaded File',
       fileName: doc.fileName,
       fileType: doc.fileType || 'unknown',
@@ -67,7 +67,7 @@ export function evaluatePacket(documents, checklist = TEXAS_PACKET_CHECKLIST) {
       extractionSource: doc.extractionSource || 'deterministic',
       status,
       initialStatus: status,
-      humanDecision: null, // 'verified' | 'needs-signature' | 'held-back' | 'not-needed' | null
+      humanDecision: null, // 'verified' | 'needs-signature' | 'request-doc' | 'held-back' | 'not-needed' | null
       summary: doc.summary || buildDefaultSummary(status, doc.flags || []),
       flags: (doc.flags || []).map((f, fIdx) => ({
         ...f,
@@ -77,70 +77,90 @@ export function evaluatePacket(documents, checklist = TEXAS_PACKET_CHECKLIST) {
       autoFixes: doc.autoFixes || [],
       previewCrops: doc.previewCrops || [],
       rows: doc.rows || [],
+      rawMatrix: doc.rawMatrix || null,
+      rawHeaders: doc.rawHeaders || [],
+      looksLikeInvoices: doc.looksLikeInvoices,
       rawSnippet: doc.rawSnippet || '',
       errorMessage: doc.errorMessage || '',
+      fileError: Boolean(doc.fileError),
       sensitiveBlocked: Boolean(doc.sensitiveBlocked),
+      hardBlocked: Boolean(doc.hardBlocked),
+      softOverrideAllowed: Boolean(doc.softOverrideAllowed),
       sensitiveFindings: doc.sensitiveFindings || [],
+      maskedShapes: doc.maskedShapes || [],
+      originalFileRef: doc.originalFileRef || null,
       needsOcrOffer: Boolean(doc.needsOcrOffer),
       ocrPageBuffers: doc.ocrPageBuffers || [],
       ocrCompleted: Boolean(doc.ocrCompleted)
     };
 
+    if (normalized.sensitiveBlocked || normalized.fileError) {
+      normalized.checklistId = null;
+    } else if (matched) {
+      matchedItemIds.add(matched.id);
+    }
+
     normalizedDocs.push(normalized);
   });
 
-  // Add Red cards for missing REQUIRED checklist items
+  const usableDocs = normalizedDocs.filter((d) => !d.sensitiveBlocked && !d.fileError);
+  const blockedCount = normalizedDocs.filter((d) => d.sensitiveBlocked).length;
+  const errorCount = normalizedDocs.filter((d) => d.fileError && !d.sensitiveBlocked).length;
+
+  // Add Red cards for missing REQUIRED checklist items ONLY when at least 1 usable file was checked
   const missingDocs = [];
-  checklist.items.forEach((item) => {
-    if (item.required && !matchedItemIds.has(item.id)) {
-      const missingId = `missing-${item.id}`;
-      const missingDoc = {
-        id: missingId,
-        isMissingChecklistDoc: true,
-        checklistId: item.id,
-        checklistLabel: item.shortLabel,
-        fileName: `${item.shortLabel} (Not Uploaded)`,
-        fileType: 'missing',
-        detectedDocType: item.id,
-        detectedDocLabel: item.label,
-        pageCount: 0,
-        extractionSource: 'deterministic',
-        status: 'red',
-        initialStatus: 'red',
-        humanDecision: null,
-        summary: `Required checklist document was not found in the uploaded packet.`,
-        flags: [
-          {
-            id: `${missingId}-flag`,
-            severity: 'red',
-            category: 'missing-doc',
-            title: `Missing Required Document: ${item.label}`,
-            reason: `We checked the ${documents.length} uploaded file${documents.length === 1 ? '' : 's'} and could not find a match for ${item.label}.`,
-            page: 0,
-            location: 'Packet Checklist',
-            actionHint: item.guidance,
-            cropDataUrl: '',
-            technicalDetails: `Checklist rule "${item.id}" expected one of these keywords: ${item.keywords.join(', ')}.`
-          }
-        ],
-        autoFixes: [],
-        previewCrops: [],
-        rows: [],
-        rawSnippet: ''
-      };
-      missingDocs.push(missingDoc);
-      logs.push(
-        createLogEntry({
-          itemRef: item.shortLabel,
-          who: 'Auto-Check',
-          field: 'Checklist',
-          before: 'Expected',
-          after: 'Missing',
-          note: 'Required document not found in uploaded files'
-        })
-      );
-    }
-  });
+  if (usableDocs.length > 0) {
+    checklist.items.forEach((item) => {
+      if (item.required && !matchedItemIds.has(item.id)) {
+        const missingId = `missing-${item.id}`;
+        const missingDoc = {
+          id: missingId,
+          isMissingChecklistDoc: true,
+          checklistId: item.id,
+          checklistLabel: item.shortLabel,
+          fileName: `${item.shortLabel} (Not Uploaded)`,
+          fileType: 'missing',
+          detectedDocType: item.id,
+          detectedDocLabel: item.label,
+          pageCount: 0,
+          extractionSource: 'deterministic',
+          status: 'red',
+          initialStatus: 'red',
+          humanDecision: null,
+          summary: 'Not found in your uploaded files yet.',
+          flags: [
+            {
+              id: `${missingId}-flag`,
+              severity: 'red',
+              category: 'missing-doc',
+              title: 'Not uploaded yet',
+              reason: 'Not found in your uploaded files yet.',
+              page: 0,
+              location: 'Packet Checklist',
+              actionHint: 'Upload or request a copy of this document.',
+              cropDataUrl: '',
+              technicalDetails: `Checklist rule "${item.id}" checked ${usableDocs.length} usable file(s) for keywords: ${item.keywords.join(', ')}.`
+            }
+          ],
+          autoFixes: [],
+          previewCrops: [],
+          rows: [],
+          rawSnippet: ''
+        };
+        missingDocs.push(missingDoc);
+        logs.push(
+          createLogEntry({
+            itemRef: item.shortLabel,
+            who: 'Auto-Check',
+            field: 'Checklist',
+            before: 'Expected',
+            after: 'Missing',
+            note: 'Required document not found in uploaded files'
+          })
+        );
+      }
+    });
+  }
 
   const allItems = [...normalizedDocs, ...missingDocs];
 
@@ -152,7 +172,14 @@ export function evaluatePacket(documents, checklist = TEXAS_PACKET_CHECKLIST) {
       shortLabel: item.shortLabel,
       required: item.required,
       present: matchedDoc ? !matchedDoc.isMissingChecklistDoc : false,
-      status: matchedDoc ? matchedDoc.status : item.required ? 'red' : 'optional',
+      status:
+        usableDocs.length === 0
+          ? 'unchecked'
+          : matchedDoc
+          ? matchedDoc.status
+          : item.required
+          ? 'red'
+          : 'optional',
       fileName: matchedDoc && !matchedDoc.isMissingChecklistDoc ? matchedDoc.fileName : 'Not uploaded'
     };
   });
@@ -161,7 +188,12 @@ export function evaluatePacket(documents, checklist = TEXAS_PACKET_CHECKLIST) {
     documents: allItems,
     logs,
     checklistStatus,
-    counts: countPacketBuckets(allItems)
+    counts: countPacketBuckets(allItems),
+    fileStats: {
+      usableCount: usableDocs.length,
+      blockedCount,
+      errorCount
+    }
   };
 }
 

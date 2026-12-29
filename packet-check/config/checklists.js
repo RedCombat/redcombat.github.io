@@ -51,11 +51,11 @@ export const TEXAS_PACKET_CHECKLIST = {
     },
     {
       id: 'water-disclosure-61-0',
-      label: 'Water & Utility District Notice (61-0 style)',
-      shortLabel: 'Water District Notice (61-0)',
+      label: "Seller's Water Rights Disclosure (61-0 style)",
+      shortLabel: "Water Rights Disclosure (61-0)",
       required: true,
       expectedSignatures: ['Seller Signature', 'Buyer Signature'],
-      keywords: ['61-0', 'water', 'mud', 'utility district', 'water district', 'district notice'],
+      keywords: ['61-0', 'water rights', 'groundwater', 'surface water', 'water disclosure', 'water'],
       guidance: 'Confirm the seller signed before delivery and buyer acknowledges receipt.'
     },
     {

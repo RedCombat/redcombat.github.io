@@ -84,7 +84,7 @@ function extractTablesFromSanitizedHtml(sanitizedHtml) {
 /**
  * Parses a browser File (.docx) into a normalized DocumentCheckResult.
  */
-export async function parseDocxFile(file) {
+export async function parseDocxFile(file, options = {}) {
   const name = file.name;
 
   if (file.size > FILE_LIMITS.docxMaxBytes) {
@@ -107,9 +107,11 @@ export async function parseDocxFile(file) {
     ]);
 
     const rawText = String(rawResult?.value || '');
-    const sensitiveScan = scanTextForSensitiveData(rawText);
+    const sensitiveScan = scanTextForSensitiveData(rawText, {
+      allowUnlabeledCardOverride: Boolean(options.allowUnlabeledCardOverride)
+    });
     if (sensitiveScan.blocked) {
-      return buildSensitiveBlockedResult(name, 'docx', sensitiveScan);
+      return buildSensitiveBlockedResult(name, 'docx', sensitiveScan, file);
     }
 
     const cleanHtml = DOMPurify.sanitize(String(htmlResult?.value || ''), {
@@ -175,6 +177,7 @@ function buildDocxError(fileName, message) {
     pageCount: 0,
     extractionSource: 'deterministic',
     status: 'red',
+    fileError: true,
     summary: message,
     errorMessage: message,
     flags: [

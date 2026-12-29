@@ -16,16 +16,21 @@ export function buildMissingItemsEmail({
   const heldBack = [];
 
   documents.forEach((doc) => {
-    if (doc.status === 'green' || doc.status === 'skipped') return;
+    if (doc.status === 'green' || doc.status === 'skipped' || doc.sensitiveBlocked || doc.fileError) return;
 
     const firstFlag = doc.flags && doc.flags[0];
     const flagTitle = firstFlag ? firstFlag.title : doc.summary || 'Needs review';
-    const locationNote = firstFlag && firstFlag.location && firstFlag.location !== 'Packet Checklist'
-      ? ` (${firstFlag.location})`
-      : '';
+    const locationNote =
+      firstFlag && firstFlag.location && firstFlag.location !== 'Packet Checklist'
+        ? ` (${firstFlag.location})`
+        : '';
 
     if (doc.isMissingChecklistDoc) {
-      missingDocs.push(`- ${doc.detectedDocLabel || doc.checklistLabel} — missing from the packet upload`);
+      const note =
+        doc.humanDecision === 'request-doc'
+          ? 'requested — please send a copy'
+          : 'missing from the packet upload';
+      missingDocs.push(`- ${doc.detectedDocLabel || doc.checklistLabel} — ${note}`);
     } else if (doc.humanDecision === 'needs-signature') {
       needsSignature.push(`- ${doc.fileName}: ${flagTitle}${locationNote} — needs client signature/initials`);
     } else if (doc.status === 'amber') {

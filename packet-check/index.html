@@ -107,6 +107,17 @@
             </div>
           </div>
 
+          <details class="safe-samples-details">
+            <summary>Download Safe Test Files</summary>
+            <p class="safe-samples-hint">Fictional files with zero real PII &mdash; great for testing drag-and-drop safely:</p>
+            <div class="safe-samples-grid">
+              <a class="safe-sample-link" href="./samples/safe_clean_invoices.csv" download>Clean Invoices (.csv)</a>
+              <a class="safe-sample-link" href="./samples/safe_messy_invoices.csv" download>Messy Invoices (.csv)</a>
+              <a class="safe-sample-link" href="./samples/safe_offer_notes_blanks.docx" download>Blank Offer Notes (.docx)</a>
+              <a class="safe-sample-link" href="./samples/safe_water_rights_61-0_unsigned.pdf" download>Unsigned Water Rights 61-0 (.pdf)</a>
+            </div>
+          </details>
+
           <div id="uploadNotice" class="notice-box" role="alert"></div>
 
           <!-- 3-Color Review Guide -->
@@ -136,9 +147,19 @@
 
       <!-- 2. Main Interactive Workspace -->
       <section id="workspaceView" class="workspace">
+        <div class="active-mode-bar" role="region" aria-label="Active mode controls">
+          <div class="active-mode-left">
+            <span id="workspaceModeTag" class="workspace-mode-tag" style="margin-bottom:0;">Real Estate Packet Check</span>
+            <span id="activeModeSummary" class="active-mode-summary">Ready</span>
+          </div>
+          <div class="active-mode-actions">
+            <button id="addFilesTopBtn" type="button" class="btn btn-primary btn-sm">+ Add More Files</button>
+            <button id="switchModeStartOverBtn" type="button" class="btn btn-secondary btn-sm">Switch Mode / Start Over</button>
+          </div>
+        </div>
+
         <div class="workspace-bar">
           <div>
-            <span id="workspaceModeTag" class="workspace-mode-tag">Real Estate Packet Check</span>
             <h2 id="datasetTitle" class="workspace-title">Sample Residential Offer Packet</h2>
             <p id="datasetSub" class="workspace-sub">3 files uploaded • 1 required document missing</p>
           </div>
@@ -177,7 +198,7 @@
           </button>
           <button type="button" class="stat-card total" id="cardFourth">
             <div class="stat-label" id="labelFourth">Packet Checklist</div>
-            <div class="stat-value" id="valueFourth">2 / 4</div>
+            <div class="stat-value" id="valueFourth">2 / 3</div>
             <div class="stat-hint" id="hintFourth">Open summary tab</div>
           </button>
         </div>
@@ -209,6 +230,9 @@
 
         <!-- Tab 1: Review Queue (Amber open first, Red open second, Green collapsed) -->
         <div id="tab-queue" class="tab-panel active">
+          <!-- Sheet Helper blocked/error cards & manual column mapper (stays strictly in Invoice mode) -->
+          <div id="invoiceGuardrailContainer"></div>
+          <div id="invoiceMapperContainer"></div>
           <div id="bucketAmber" class="bucket">
             <button type="button" class="bucket-header amber" data-toggle="bucketAmber">
               <div class="bucket-title-wrap">

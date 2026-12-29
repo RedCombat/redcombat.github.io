@@ -29,6 +29,7 @@ import {
 } from '../exporters/exportTables.js';
 import {
   buildSensitiveBlockedResult,
+  detectCardBrand,
   isValidLuhn,
   scanRowsForSensitiveData,
   scanTextForSensitiveData
@@ -262,15 +263,26 @@ test('Every DOM ID referenced in app.js exists in index.html', () => {
   assert.deepEqual(missing, [], `Missing DOM IDs in index.html: ${missing.join(', ')}`);
 });
 
-test('sensitiveGuard catches hyphenated and labeled SSNs and masks raw values', () => {
+test('sensitiveGuard catches hyphenated and labeled SSNs and hard-blocks even with card override', () => {
   const s1 = scanTextForSensitiveData('Applicant ID: 123-45-6789');
   assert.equal(s1.blocked, true);
+  assert.equal(s1.hardBlocked, true);
+  assert.equal(s1.softOverrideAllowed, false);
   assert.equal(s1.ssnCount, 1);
+
   const blocked = buildSensitiveBlockedResult('bad.pdf', 'pdf', s1);
   assert.equal(blocked.sensitiveBlocked, true);
+  assert.equal(blocked.hardBlocked, true);
   assert.equal(blocked.rawSnippet, '');
   assert.deepEqual(blocked.rows, []);
   assert.doesNotMatch(JSON.stringify(blocked), /123-45-6789|123456789/);
+
+  // Override flag MUST NOT bypass SSN hard block
+  const s1Override = scanTextForSensitiveData('Applicant ID: 123-45-6789', {
+    allowUnlabeledCardOverride: true
+  });
+  assert.equal(s1Override.blocked, true);
+  assert.equal(s1Override.hardBlocked, true);
 
   const s2 = scanTextForSensitiveData('Social Security Number: 987654321');
   assert.equal(s2.blocked, true);
@@ -281,8 +293,14 @@ test('sensitiveGuard catches hyphenated and labeled SSNs and masks raw values', 
   assert.equal(s3.ssnCount, 1);
 });
 
-test('sensitiveGuard avoids false positives on invoice numbers, dates, phone numbers, and sample data', () => {
+test('sensitiveGuard returns 0 hits for METAR weather strings, phones, dates, invoice IDs, and bad card shapes', () => {
   const benignText = [
+    'METAR KATT 291953Z 18008KT 10SM FEW050 22/10 A3012 RMK AO2 SLP198 T00061033 52008',
+    '10150 20089 51018',
+    'T00940006 402220094',
+    'Arbitrary 5-5-5: 41111 11111 11111',
+    'Arbitrary 8-5: 41111111 11111',
+    'Mixed separators: 4111-1111 1111-1111',
     'Vendor: Lone Star Auto Parts',
     'Invoice #: LS-1041, AF-881, HC-309, INV-2026-0042',
     'Phone: 210-555-0199 or (210) 555-0199 or 2105550199',
@@ -301,24 +319,86 @@ test('sensitiveGuard avoids false positives on invoice numbers, dates, phone num
   assert.equal(scanRowsForSensitiveData(SAMPLE_RAW_INVOICES).blocked, false);
 });
 
-test('sensitiveGuard detects Luhn-valid payment card numbers (13–19 digits) and rejects invalid checksums', () => {
-  // Standard public Luhn test vectors (synthetic, non-issued)
-  assert.equal(isValidLuhn('4111111111111111'), true);
-  assert.equal(isValidLuhn('4111111111111112'), false);
-  assert.equal(isValidLuhn('378282246310005'), true); // 15-digit Luhn valid
-  assert.equal(isValidLuhn('0000000000000000'), false);
+test('sensitiveGuard catches synthetic Luhn-valid Visa/Mastercard/Amex shapes with masked technical details and soft override', () => {
+  // Verify brand/length IIN detection
+  assert.equal(detectCardBrand('4111111111111111'), 'Visa');
+  assert.equal(detectCardBrand('5500000000000004'), 'Mastercard');
+  assert.equal(detectCardBrand('378282246310005'), 'Amex');
+  assert.equal(detectCardBrand('1234567890123456'), null);
 
-  const cardScan = scanTextForSensitiveData('Paid via 4111-1111-1111-1111 on Tuesday');
-  assert.equal(cardScan.blocked, true);
-  assert.equal(cardScan.cardCount, 1);
-  assert.doesNotMatch(JSON.stringify(cardScan), /4111/);
+  // Visa 16-digit (4-4-4-4)
+  const visaScan = scanTextForSensitiveData('Paid via 4111-1111-1111-1111 on Tuesday');
+  assert.equal(visaScan.blocked, true);
+  assert.equal(visaScan.hardBlocked, false);
+  assert.equal(visaScan.softOverrideAllowed, true);
+  assert.equal(visaScan.cardCount, 1);
+  assert.ok(visaScan.maskedShapes[0].includes('****-****-****-1111'));
+  assert.doesNotMatch(JSON.stringify(visaScan), /4111/);
 
-  const spacedScan = scanTextForSensitiveData('Card: 3782 8224 6310 005');
-  assert.equal(spacedScan.blocked, true);
-  assert.equal(spacedScan.cardCount, 1);
+  // Mastercard 16-digit (contiguous)
+  assert.equal(isValidLuhn('5500000000000004'), true);
+  const mcScan = scanTextForSensitiveData('MC 5500000000000004');
+  assert.equal(mcScan.blocked, true);
+  assert.equal(mcScan.softOverrideAllowed, true);
 
+  // Amex 15-digit (4-6-5 shape)
+  assert.equal(isValidLuhn('378282246310005'), true);
+  const amexScan = scanTextForSensitiveData('Amex 3782 822463 10005');
+  assert.equal(amexScan.blocked, true);
+  assert.equal(amexScan.cardCount, 1);
+
+  // Soft override lets unlabeled card patterns pass locally
+  const overridden = scanTextForSensitiveData('Paid via 4111-1111-1111-1111 on Tuesday', {
+    allowUnlabeledCardOverride: true
+  });
+  assert.equal(overridden.blocked, false);
+
+  // Invalid Luhn fails cleanly
   const badCardScan = scanTextForSensitiveData('Ref: 4111-1111-1111-1112');
   assert.equal(badCardScan.blocked, false);
+});
+
+test('Blocked files never trigger fake missing-checklist errors, and 61-0 uses Seller Water Rights label', () => {
+  const blockedDoc = buildSensitiveBlockedResult('weather.csv', 'csv', {
+    blocked: true,
+    hardBlocked: false,
+    softOverrideAllowed: true,
+    ssnCount: 0,
+    cardCount: 1,
+    findings: [{ type: 'payment-card', count: 1, masked: '****-****-****-****', label: 'Likely payment card number (1 masked match)' }],
+    maskedShapes: ['****-****-****-1111 (16-digit Visa shape)']
+  });
+  const evalBlockedOnly = evaluatePacket([blockedDoc]);
+  assert.equal(evalBlockedOnly.fileStats.usableCount, 0);
+  assert.equal(evalBlockedOnly.fileStats.blockedCount, 1);
+  assert.equal(evalBlockedOnly.documents.filter((d) => d.isMissingChecklistDoc).length, 0);
+
+  // Sample packet uses Seller's Water Rights Disclosure (61-0 style)
+  const sampleEval = evaluatePacket(buildSamplePacketDocuments());
+  const doc61 = sampleEval.documents.find((d) => d.checklistId === 'water-disclosure-61-0');
+  assert.ok(doc61);
+  assert.equal(doc61.detectedDocLabel, "Seller's Water Rights Disclosure (61-0 style)");
+
+  // Missing doc marked Request Missing Doc shows requested wording in email draft
+  const missing55 = sampleEval.documents.find((d) => d.isMissingChecklistDoc);
+  assert.ok(missing55);
+  assert.equal(missing55.flags[0].reason, 'Not found in your uploaded files yet.');
+  missing55.humanDecision = 'request-doc';
+  const draft = buildMissingItemsEmail({ documents: sampleEval.documents });
+  assert.match(draft.body, /requested — please send a copy/i);
+});
+
+test('Safe sample download files exist inside packet-check/samples/', () => {
+  const samplesDir = path.join(rootDir, 'samples');
+  for (const name of [
+    'safe_clean_invoices.csv',
+    'safe_messy_invoices.csv',
+    'safe_offer_notes_blanks.docx',
+    'safe_water_rights_61-0_unsigned.pdf'
+  ]) {
+    const stat = fs.statSync(path.join(samplesDir, name));
+    assert.ok(stat.size > 100, `Expected non-empty sample file: ${name}`);
+  }
 });
 
 test('CSP enforces connect-src none and JS codebase contains zero storage/cookie/analytics calls', () => {

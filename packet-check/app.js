@@ -29,7 +29,13 @@ import {
 import { routeFiles } from './parsers/fileRouter.js';
 import { runOptionalBrowserOcr } from './parsers/ocrOptional.js';
 import { buildSensitiveBlockedResult } from './engine/sensitiveGuard.js';
-import { buildInvoiceRowCard, buildPacketDocCard, clear, el } from './ui/components.js';
+import {
+  buildColumnMapperCard,
+  buildInvoiceRowCard,
+  buildPacketDocCard,
+  clear,
+  el
+} from './ui/components.js';
 
 const state = {
   landingMode: 'packet', // 'packet' | 'invoice'
@@ -41,19 +47,23 @@ const state = {
   pendingGateFiles: null,
   pendingGateAppend: false,
   pendingGateOpenPicker: false,
+  pendingGateMode: 'packet',
   // Packet state
   packetDocs: [],
   packetLogs: [],
   checklistStatus: [],
+  packetFileStats: { usableCount: 0, blockedCount: 0, errorCount: 0 },
   emailCustomEdited: false,
   emailMeta: {
     recipientName: 'Jordan & Taylor',
     propertyLabel: '412 Cedar Ridge Ln',
     senderName: 'Your Transaction Coordinator'
   },
-  // Invoice state
+  // Invoice / Sheet Helper state
   invoiceRows: [],
   invoiceLogs: [],
+  invoiceGuardrailDocs: [],
+  invoiceMapperSheets: [],
   editingRowId: null
 };
 
@@ -73,12 +83,17 @@ const dom = {
   dropzone: document.getElementById('dropzone'),
   workspaceDropStrip: document.getElementById('workspaceDropStrip'),
   addFilesBtn: document.getElementById('addFilesBtn'),
+  addFilesTopBtn: document.getElementById('addFilesTopBtn'),
+  switchModeStartOverBtn: document.getElementById('switchModeStartOverBtn'),
+  activeModeSummary: document.getElementById('activeModeSummary'),
   fileInput: document.getElementById('fileInput'),
   uploadNotice: document.getElementById('uploadNotice'),
   workspaceNotice: document.getElementById('workspaceNotice'),
   workspaceModeTag: document.getElementById('workspaceModeTag'),
   datasetTitle: document.getElementById('datasetTitle'),
   datasetSub: document.getElementById('datasetSub'),
+  invoiceGuardrailContainer: document.getElementById('invoiceGuardrailContainer'),
+  invoiceMapperContainer: document.getElementById('invoiceMapperContainer'),
   copyEmailTopBtn: document.getElementById('copyEmailTopBtn'),
   copyCleanBtn: document.getElementById('copyCleanBtn'),
   downloadCsvBtn: document.getElementById('downloadCsvBtn'),
@@ -181,13 +196,23 @@ function showNotice(targetEl, msg, isError = false) {
   targetEl.classList.add('show');
 }
 
-function setLandingMode(mode) {
-  state.landingMode = mode;
-  const isPacket = mode === 'packet';
+function setLandingMode(mode, updateUrl = true) {
+  state.landingMode = mode === 'invoice' ? 'invoice' : 'packet';
+  const isPacket = state.landingMode === 'packet';
   dom.modePacketBtn.classList.toggle('active', isPacket);
   dom.modePacketBtn.setAttribute('aria-selected', String(isPacket));
   dom.modeInvoiceBtn.classList.toggle('active', !isPacket);
   dom.modeInvoiceBtn.setAttribute('aria-selected', String(!isPacket));
+
+  if (updateUrl && typeof window !== 'undefined' && window.history?.replaceState) {
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.set('mode', isPacket ? 'packet' : 'invoices');
+      window.history.replaceState({}, '', url.toString());
+    } catch {
+      // Ignore on restricted origins (e.g. file://)
+    }
+  }
 
   if (isPacket) {
     dom.heroHeadline.textContent = 'Catch missing signatures & docs in 2 minutes—not 2 hours.';
@@ -251,6 +276,17 @@ function runWithBriefLoader(message, workFn) {
 /* ---------------------------------------------------------------
    Sample Launchers
 --------------------------------------------------------------- */
+function formatUsableStatusText(stats) {
+  const parts = [];
+  const u = stats.usableCount || 0;
+  const b = stats.blockedCount || 0;
+  const e = stats.errorCount || 0;
+  if (b > 0) parts.push(`${b} blocked`);
+  if (e > 0) parts.push(`${e} unreadable`);
+  const suffix = parts.length > 0 ? ` (${parts.join(', ')})` : '';
+  return `${u} usable file${u === 1 ? '' : 's'} checked${suffix}`;
+}
+
 function loadSamplePacket() {
   runWithBriefLoader('Checking 4-document residential offer packet...', () => {
     const sampleDocs = buildSamplePacketDocuments();
@@ -261,6 +297,7 @@ function loadSamplePacket() {
     state.packetDocs = evaluated.documents;
     state.packetLogs = evaluated.logs;
     state.checklistStatus = evaluated.checklistStatus;
+    state.packetFileStats = evaluated.fileStats;
     state.emailCustomEdited = false;
     state.emailMeta = {
       recipientName: 'Jordan & Taylor',
@@ -281,17 +318,37 @@ function loadSampleInvoices(customRows = null, customTitle = null, customSub = n
       customSub || `${rawRows.length} rows checked • Auto-fixes logged • Nothing changed without your say-so`;
     state.invoiceRows = processed.rows;
     state.invoiceLogs = processed.logs;
+    state.invoiceGuardrailDocs = [];
+    state.invoiceMapperSheets = [];
     state.editingRowId = null;
   });
+}
+
+function applyEvaluatedPacketState(rawUploadedDocs, titlePrefix = 'Uploaded Packet') {
+  const evaluated = evaluatePacket(rawUploadedDocs, TEXAS_PACKET_CHECKLIST);
+  state.activeMode = 'packet';
+  state.packetDocs = evaluated.documents;
+  state.packetLogs = evaluated.logs;
+  state.checklistStatus = evaluated.checklistStatus;
+  state.packetFileStats = evaluated.fileStats;
+  state.datasetTitle =
+    rawUploadedDocs.length > 0
+      ? `${titlePrefix} (${formatUsableStatusText(evaluated.fileStats)})`
+      : 'No files in packet yet';
+  state.datasetSub =
+    evaluated.fileStats.usableCount === 0 && rawUploadedDocs.length > 0
+      ? 'No usable documents were checked — remove blocked files or upload a redacted copy.'
+      : 'Checked locally for missing checklist docs, blank signatures, and placeholders';
 }
 
 /* ---------------------------------------------------------------
    Real Multi-File Drop & Upload Handler
 --------------------------------------------------------------- */
-async function handleFiles(fileList, appendToWorkspace = false) {
+async function handleFiles(fileList, appendToWorkspace = false, explicitMode = null, parseOptions = {}) {
   const files = Array.from(fileList || []);
   if (files.length === 0) return;
 
+  const targetMode = explicitMode || (appendToWorkspace ? state.activeMode : state.landingMode);
   const targetNotice = appendToWorkspace ? dom.workspaceNotice : dom.uploadNotice;
   showNotice(targetNotice, '');
 
@@ -301,41 +358,84 @@ async function handleFiles(fileList, appendToWorkspace = false) {
   dom.loadingView.classList.add('show');
 
   try {
-    const { results, notices, extractedInvoiceRows } = await routeFiles(files);
-    const hasOnlySpreadsheets =
-      results.length > 0 &&
-      results.every((r) => ['csv', 'xlsx', 'xls', 'ods'].includes(r.fileType));
+    const { results, notices, extractedInvoiceRows } = await routeFiles(files, parseOptions);
 
-    const shouldOpenInvoiceMode =
-      (appendToWorkspace && state.activeMode === 'invoice' && extractedInvoiceRows.length > 0) ||
-      (!appendToWorkspace && (state.landingMode === 'invoice' || hasOnlySpreadsheets) && extractedInvoiceRows.length > 0);
+    // STRICT MODE ROUTING: Sheet Helper mode NEVER falls back to Real Estate checklist rules!
+    if (targetMode === 'invoice') {
+      const existingRaw =
+        appendToWorkspace && state.activeMode === 'invoice'
+          ? state.invoiceRows.map((r) => ({ ...r.original }))
+          : [];
+      const existingGuardrails =
+        appendToWorkspace && state.activeMode === 'invoice'
+          ? state.invoiceGuardrailDocs.filter((d) => !parseOptions.replacingFileName || d.fileName !== parseOptions.replacingFileName)
+          : [];
+      const existingMappers =
+        appendToWorkspace && state.activeMode === 'invoice'
+          ? state.invoiceMapperSheets.filter((s) => !parseOptions.replacingFileName || s.fileName !== parseOptions.replacingFileName)
+          : [];
 
-    if (shouldOpenInvoiceMode) {
-      const existingRaw = appendToWorkspace && state.activeMode === 'invoice'
-        ? state.invoiceRows.map((r) => ({ ...r.original }))
-        : [];
-      const combined = [...existingRaw, ...extractedInvoiceRows];
+      const blockedOrErrored = results.filter((r) => r.sensitiveBlocked || r.fileError);
+      const nonInvoiceSheets = results.filter(
+        (r) =>
+          !r.sensitiveBlocked &&
+          !r.fileError &&
+          ['csv', 'xlsx', 'xls', 'ods'].includes(r.fileType) &&
+          r.looksLikeInvoices === false
+      );
+      const standardInvoiceResults = results.filter(
+        (r) =>
+          !r.sensitiveBlocked &&
+          !r.fileError &&
+          ['csv', 'xlsx', 'xls', 'ods'].includes(r.fileType) &&
+          r.looksLikeInvoices !== false
+      );
+
+      const newInvoiceRows = standardInvoiceResults.flatMap((r) => r.rows || []);
+      const combined = [...existingRaw, ...newInvoiceRows];
       const processed = processInvoiceRows(combined);
+
       state.activeMode = 'invoice';
-      state.datasetTitle = appendToWorkspace
-        ? `${files.length} more file${files.length === 1 ? '' : 's'} added (${combined.length} rows total)`
-        : `${files.map((f) => f.name).join(', ')}`;
-      state.datasetSub = `${combined.length} rows checked • Processed 100% inside your browser`;
       state.invoiceRows = processed.rows;
       state.invoiceLogs = processed.logs;
+      state.invoiceGuardrailDocs = [...existingGuardrails, ...blockedOrErrored];
+      state.invoiceMapperSheets = [...existingMappers, ...nonInvoiceSheets];
       state.editingRowId = null;
+
+      const usableCount = standardInvoiceResults.length + nonInvoiceSheets.length;
+      const blockedCount = state.invoiceGuardrailDocs.filter((d) => d.sensitiveBlocked).length;
+      const errorCount = state.invoiceGuardrailDocs.filter((d) => !d.sensitiveBlocked && d.fileError).length;
+      state.datasetTitle = appendToWorkspace
+        ? `Sheet Helper — ${formatUsableStatusText({ usableCount, blockedCount, errorCount })}`
+        : `${files.map((f) => f.name).join(', ')}`;
+      state.datasetSub =
+        combined.length > 0
+          ? `${combined.length} invoice row${combined.length === 1 ? '' : 's'} checked • Processed 100% inside your browser`
+          : blockedCount > 0 && usableCount === 0
+          ? `${formatUsableStatusText({ usableCount: 0, blockedCount, errorCount })} • No spreadsheet rows displayed`
+          : nonInvoiceSheets.length > 0
+          ? 'Custom column headers detected — map columns below or review raw rows'
+          : 'No invoice rows loaded — check file format or notices above';
+
+      // Warn politely if someone dropped a PDF/DOCX into Sheet Helper mode
+      const nonSheetDocs = results.filter(
+        (r) => !r.sensitiveBlocked && !r.fileError && !['csv', 'xlsx', 'xls', 'ods'].includes(r.fileType)
+      );
+      if (nonSheetDocs.length > 0) {
+        notices.push(
+          `Heads up: ${nonSheetDocs.map((d) => d.fileName).join(', ')} is a document file (not a spreadsheet). Switch to Real Estate Packet Check mode to inspect PDFs, Word docs, or images.`
+        );
+      }
     } else {
       const baseDocs =
         appendToWorkspace && state.activeMode === 'packet'
-          ? state.packetDocs.filter((d) => !d.isMissingChecklistDoc)
+          ? state.packetDocs.filter(
+              (d) =>
+                !d.isMissingChecklistDoc &&
+                (!parseOptions.replacingFileName || d.fileName !== parseOptions.replacingFileName)
+            )
           : [];
-      const evaluated = evaluatePacket([...baseDocs, ...results], TEXAS_PACKET_CHECKLIST);
-      state.activeMode = 'packet';
-      state.datasetTitle = `Uploaded Packet (${baseDocs.length + results.length} file${baseDocs.length + results.length === 1 ? '' : 's'})`;
-      state.datasetSub = 'Checked locally for missing checklist docs, blank signatures, and placeholders';
-      state.packetDocs = evaluated.documents;
-      state.packetLogs = evaluated.logs;
-      state.checklistStatus = evaluated.checklistStatus;
+      applyEvaluatedPacketState([...baseDocs, ...results]);
       state.emailCustomEdited = false;
       state.emailMeta.propertyLabel = 'your uploaded packet';
       syncEmailInputsFromState();
@@ -376,6 +476,15 @@ function renderWorkspace() {
   dom.workspaceModeTag.textContent = isPacket
     ? 'Real Estate Packet Check'
     : 'Vendor Invoice & Sheet Helper';
+  dom.activeModeSummary.textContent = isPacket
+    ? formatUsableStatusText(state.packetFileStats)
+    : state.invoiceRows.length > 0
+    ? `${state.invoiceRows.length} row${state.invoiceRows.length === 1 ? '' : 's'} loaded`
+    : state.invoiceMapperSheets.length > 0
+    ? `${state.invoiceMapperSheets.length} sheet${state.invoiceMapperSheets.length === 1 ? '' : 's'} waiting for column map`
+    : state.invoiceGuardrailDocs.length > 0
+    ? `${state.invoiceGuardrailDocs.filter((d) => d.sensitiveBlocked).length} blocked`
+    : 'Ready';
 
   // Header action buttons visibility
   dom.copyEmailTopBtn.style.display = isPacket ? 'inline-flex' : 'none';
@@ -383,6 +492,10 @@ function renderWorkspace() {
   dom.downloadCsvBtn.style.display = isPacket ? 'none' : 'inline-flex';
   dom.downloadXlsxBtn.style.display = isPacket ? 'none' : 'inline-flex';
   dom.switchModeInWorkspaceBtn.textContent = isPacket ? 'Try Invoice Sample' : 'Try Packet Sample';
+
+  // Clear/toggle Sheet Helper-only containers
+  dom.invoiceGuardrailContainer.style.display = isPacket ? 'none' : 'block';
+  dom.invoiceMapperContainer.style.display = isPacket ? 'none' : 'block';
 
   // Tab labels
   dom.tabBtnClean.textContent = isPacket ? '2. Clean Summary' : '2. Clean Final Table';
@@ -414,19 +527,34 @@ function renderPacketWorkspace() {
   dom.countAmber.textContent = counts.amber;
   dom.countRed.textContent = counts.red;
   dom.countGreen.textContent = counts.green;
-  dom.labelFourth.textContent = 'Required Docs Present';
-  dom.valueFourth.textContent = `${presentReq} / ${totalReq}`;
-  dom.hintFourth.textContent = 'Open Clean Summary';
+  dom.labelFourth.textContent =
+    state.packetFileStats.usableCount === 0 && state.packetDocs.length > 0
+      ? 'Usable Files'
+      : 'Required Docs Present';
+  dom.valueFourth.textContent =
+    state.packetFileStats.usableCount === 0 && state.packetDocs.length > 0
+      ? '0'
+      : `${presentReq} / ${totalReq}`;
+  dom.hintFourth.textContent =
+    state.packetFileStats.usableCount === 0 && state.packetDocs.length > 0
+      ? `${state.packetFileStats.blockedCount} blocked`
+      : 'Open Clean Summary';
 
   dom.bucketCountAmber.textContent = counts.amber;
   dom.bucketCountRed.textContent = counts.red;
   dom.bucketCountGreen.textContent = counts.green;
   dom.bucketCountSkipped.textContent = counts.notNeeded;
   dom.bucketDescAmber.textContent = 'Blank-looking initials, flattened PDF spots, or scans needing your eye';
-  dom.bucketDescRed.textContent = 'Missing required checklist docs or unsigned signature boxes';
+  dom.bucketDescRed.textContent = 'Missing required checklist docs, blocked IDs, or unsigned signature boxes';
   dom.bucketDescGreen.textContent = 'Verified items and clean formatting checks (click to expand)';
 
-  updateProgressBar(readiness.pct, readiness.text, readiness.allClear);
+  updateProgressBar(
+    state.packetFileStats.usableCount === 0 && state.packetDocs.length > 0 ? 0 : readiness.pct,
+    state.packetFileStats.usableCount === 0 && state.packetDocs.length > 0
+      ? `${formatUsableStatusText(state.packetFileStats)} — remove blocked files or upload a redacted copy.`
+      : readiness.text,
+    state.packetFileStats.usableCount > 0 && readiness.allClear
+  );
 
   const handlers = {
     onZoomCrop: (dataUrl, label) => openLightbox(dataUrl, label),
@@ -454,8 +582,8 @@ function renderPacketWorkspace() {
           showNotice(dom.workspaceNotice, msg);
         });
         if (ocrResult.sensitiveBlocked) {
-          const blocked = buildSensitiveBlockedResult(doc.fileName, doc.fileType, ocrResult.sensitiveScan);
-          Object.assign(doc, blocked, { id: doc.id, checklistId: doc.checklistId, checklistLabel: doc.checklistLabel });
+          const blocked = buildSensitiveBlockedResult(doc.fileName, doc.fileType, ocrResult.sensitiveScan, null);
+          Object.assign(doc, blocked, { id: doc.id, checklistId: null, checklistLabel: 'Blocked — Sensitive ID' });
           state.packetLogs = appendLog(state.packetLogs, {
             itemRef: doc.fileName,
             who: 'Safety Guard',
@@ -464,7 +592,7 @@ function renderPacketWorkspace() {
             after: 'Masked & Halted',
             note: 'Possible sensitive ID or card number detected (raw text discarded)'
           });
-          showNotice(dom.workspaceNotice, `Safety check halted OCR display for "${doc.fileName}". Raw text was cleared — please redact and remove the file.`, true);
+          showNotice(dom.workspaceNotice, `Safety check halted OCR display for "${doc.fileName}". Raw text was cleared.`, true);
           renderWorkspace();
           return;
         }
@@ -489,7 +617,8 @@ function renderPacketWorkspace() {
       }
     },
     onRemoveDoc: (doc) => {
-      state.packetDocs = state.packetDocs.filter((d) => d.id !== doc.id);
+      const remainingUploaded = state.packetDocs.filter((d) => !d.isMissingChecklistDoc && d.id !== doc.id);
+      applyEvaluatedPacketState(remainingUploaded);
       state.packetLogs = appendLog(state.packetLogs, {
         itemRef: doc.fileName,
         who: 'Human Review',
@@ -501,8 +630,27 @@ function renderPacketWorkspace() {
       renderWorkspace();
       showToast(`Removed "${doc.fileName}" from this browser tab.`);
     },
-    onSwitchToInvoicesWithRows: (rows, fileName) => {
-      loadSampleInvoices(rows, `${fileName} (Invoice Review)`, `${rows.length} rows moved from Packet Check`);
+    onOverrideCardCheck: (doc) => {
+      if (!doc.softOverrideAllowed || !doc.originalFileRef) return;
+      handleFiles([doc.originalFileRef], true, 'packet', {
+        allowUnlabeledCardOverride: true,
+        replacingFileName: doc.fileName
+      });
+    },
+    onSwitchToInvoicesWithRows: (doc) => {
+      if (doc.looksLikeInvoices === false && doc.rawMatrix) {
+        state.activeMode = 'invoice';
+        state.invoiceRows = [];
+        state.invoiceLogs = [];
+        state.invoiceGuardrailDocs = [];
+        state.invoiceMapperSheets = [doc];
+        state.datasetTitle = doc.fileName;
+        state.datasetSub = 'Custom column headers detected — map columns below or review raw rows';
+        renderWorkspace();
+        switchTab('queue');
+        return;
+      }
+      loadSampleInvoices(doc.rows, `${doc.fileName} (Spreadsheet Check)`, `${doc.rows.length} rows moved from Packet Check`);
     }
   };
 
@@ -586,6 +734,63 @@ function renderPacketBucket(container, docs, bucketType, emptyText, handlers) {
 }
 
 function renderInvoiceWorkspace() {
+  // Render blocked/errored files & manual column mappers strictly inside Sheet Helper mode
+  clear(dom.invoiceGuardrailContainer);
+  state.invoiceGuardrailDocs.forEach((doc) => {
+    dom.invoiceGuardrailContainer.appendChild(
+      buildPacketDocCard(doc, doc.status || 'red', {
+        onRemoveDoc: (target) => {
+          state.invoiceGuardrailDocs = state.invoiceGuardrailDocs.filter((d) => d.fileName !== target.fileName);
+          renderWorkspace();
+          showToast(`Removed "${target.fileName}" from this browser tab.`);
+        },
+        onOverrideCardCheck: (target) => {
+          if (!target.softOverrideAllowed || !target.originalFileRef) return;
+          handleFiles([target.originalFileRef], true, 'invoice', {
+            allowUnlabeledCardOverride: true,
+            replacingFileName: target.fileName
+          });
+        }
+      })
+    );
+  });
+
+  clear(dom.invoiceMapperContainer);
+  state.invoiceMapperSheets.forEach((sheet) => {
+    dom.invoiceMapperContainer.appendChild(
+      buildColumnMapperCard(
+        sheet,
+        (mapping) => {
+          const matrix = sheet.rawMatrix || [];
+          const mappedRows = matrix.slice(1).map((r) => ({
+            source: sheet.fileName,
+            vendor: mapping.vendor >= 0 ? String(r[mapping.vendor] ?? '') : '',
+            invoice: mapping.invoice >= 0 ? String(r[mapping.invoice] ?? '') : '',
+            date: mapping.date >= 0 ? String(r[mapping.date] ?? '') : '',
+            item: mapping.item >= 0 ? String(r[mapping.item] ?? '') : '',
+            qty: mapping.qty >= 0 ? String(r[mapping.qty] ?? '') : '',
+            unitPrice: mapping.unitPrice >= 0 ? String(r[mapping.unitPrice] ?? '') : '',
+            lineTotal: mapping.lineTotal >= 0 ? String(r[mapping.lineTotal] ?? '') : ''
+          }));
+          const existingRaw = state.invoiceRows.map((r) => ({ ...r.original }));
+          const combined = [...existingRaw, ...mappedRows];
+          const processed = processInvoiceRows(combined);
+          state.invoiceRows = processed.rows;
+          state.invoiceLogs = processed.logs;
+          state.invoiceMapperSheets = state.invoiceMapperSheets.filter((s) => s.fileName !== sheet.fileName);
+          state.datasetSub = `${combined.length} mapped row${combined.length === 1 ? '' : 's'} checked in Sheet Helper mode`;
+          renderWorkspace();
+          showToast(`Mapped ${mappedRows.length} rows from "${sheet.fileName}".`);
+        },
+        (fileName) => {
+          state.invoiceMapperSheets = state.invoiceMapperSheets.filter((s) => s.fileName !== fileName);
+          renderWorkspace();
+          showToast(`Removed "${fileName}" from this browser tab.`);
+        }
+      )
+    );
+  });
+
   const amberRows = state.invoiceRows.filter((r) => r.status === 'amber');
   const redRows = state.invoiceRows.filter((r) => r.status === 'red');
   const greenRows = state.invoiceRows.filter((r) => r.status === 'green');
@@ -956,8 +1161,9 @@ function syncGateAcceptState() {
   dom.gateAcceptBtn.disabled = !(dom.gateCheckNoPii.checked && dom.gateCheckTerms.checked);
 }
 
-function openClickwrapGate({ appendMode = false, droppedFiles = null, openPicker = true } = {}) {
+function openClickwrapGate({ appendMode = false, droppedFiles = null, openPicker = true, mode = null } = {}) {
   state.pendingGateAppend = appendMode;
+  state.pendingGateMode = mode || (appendMode ? state.activeMode : state.landingMode);
   state.pendingGateFiles = droppedFiles ? Array.from(droppedFiles) : null;
   state.pendingGateOpenPicker = openPicker;
   dom.gateCheckNoPii.checked = false;
@@ -967,35 +1173,45 @@ function openClickwrapGate({ appendMode = false, droppedFiles = null, openPicker
 }
 
 function cancelClickwrapGate(trySampleInstead = false) {
+  const intendedMode = state.pendingGateMode || state.landingMode;
   state.pendingGateFiles = null;
   state.pendingGateOpenPicker = false;
   closeModal(dom.clickwrapGateModal);
   if (trySampleInstead) {
-    if (state.landingMode === 'packet') loadSamplePacket();
+    if (intendedMode === 'packet') loadSamplePacket();
     else loadSampleInvoices();
   }
 }
 
 let pendingAppendMode = false;
+let pendingExplicitMode = null;
 
 function requestFilePicker(appendMode) {
   pendingAppendMode = appendMode;
+  pendingExplicitMode = appendMode ? state.activeMode : state.landingMode;
   if (state.hasAcceptedGate) {
     dom.fileInput.click();
     return;
   }
-  openClickwrapGate({ appendMode, droppedFiles: null, openPicker: true });
+  openClickwrapGate({ appendMode, droppedFiles: null, openPicker: true, mode: pendingExplicitMode });
 }
 
 function requestDroppedFiles(fileList, appendMode) {
+  const targetMode = appendMode ? state.activeMode : state.landingMode;
   if (state.hasAcceptedGate) {
-    handleFiles(fileList, appendMode);
+    handleFiles(fileList, appendMode, targetMode);
     return;
   }
-  openClickwrapGate({ appendMode, droppedFiles: fileList, openPicker: false });
+  openClickwrapGate({ appendMode, droppedFiles: fileList, openPicker: false, mode: targetMode });
 }
 
 dom.useOwnFilesBtn.addEventListener('click', () => requestFilePicker(false));
+dom.addFilesTopBtn.addEventListener('click', () => requestFilePicker(true));
+dom.switchModeStartOverBtn.addEventListener('click', () => {
+  const nextMode = state.activeMode === 'packet' ? 'invoice' : 'packet';
+  setLandingMode(nextMode);
+  returnHome();
+});
 dom.gateCheckNoPii.addEventListener('change', syncGateAcceptState);
 dom.gateCheckTerms.addEventListener('change', syncGateAcceptState);
 
@@ -1004,15 +1220,17 @@ dom.gateAcceptBtn.addEventListener('click', () => {
   state.hasAcceptedGate = true;
   const queuedFiles = state.pendingGateFiles;
   const appendMode = state.pendingGateAppend;
+  const targetMode = state.pendingGateMode || (appendMode ? state.activeMode : state.landingMode);
   const shouldOpenPicker = state.pendingGateOpenPicker;
   state.pendingGateFiles = null;
   state.pendingGateOpenPicker = false;
   closeModal(dom.clickwrapGateModal);
 
   if (queuedFiles && queuedFiles.length > 0) {
-    handleFiles(queuedFiles, appendMode);
+    handleFiles(queuedFiles, appendMode, targetMode);
   } else if (shouldOpenPicker) {
     pendingAppendMode = appendMode;
+    pendingExplicitMode = targetMode;
     dom.fileInput.click();
   }
 });
@@ -1067,10 +1285,11 @@ dom.dropzone.addEventListener('keydown', (e) => {
 dom.addFilesBtn.addEventListener('click', () => requestFilePicker(true));
 dom.fileInput.addEventListener('change', (e) => {
   if (e.target.files?.length) {
+    const mode = pendingExplicitMode || (pendingAppendMode ? state.activeMode : state.landingMode);
     if (state.hasAcceptedGate) {
-      handleFiles(e.target.files, pendingAppendMode);
+      handleFiles(e.target.files, pendingAppendMode, mode);
     } else {
-      openClickwrapGate({ appendMode: pendingAppendMode, droppedFiles: e.target.files, openPicker: false });
+      openClickwrapGate({ appendMode: pendingAppendMode, droppedFiles: e.target.files, openPicker: false, mode });
       dom.fileInput.value = '';
     }
   }
@@ -1094,5 +1313,19 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
-// Initialize default landing state
-setLandingMode('packet');
+// Initialize landing mode from URL query parameter (?mode=packet | ?mode=invoices)
+function initModeFromUrl() {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const m = (params.get('mode') || '').toLowerCase();
+    if (m === 'invoices' || m === 'invoice' || m === 'sheets') {
+      setLandingMode('invoice', false);
+      return;
+    }
+  } catch {
+    // Fallback to default packet mode
+  }
+  setLandingMode('packet', false);
+}
+
+initModeFromUrl();

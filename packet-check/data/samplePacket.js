@@ -120,7 +120,7 @@ export function buildSyntheticCrop(kind) {
 
     ctx.fillStyle = '#334155';
     ctx.font = '12px Georgia, serif';
-    ctx.fillText('Water & Utility District Notice (Fictional Demo Only — Zero Real Data).', 18, 52);
+    ctx.fillText("Seller's Water Rights Disclosure (Fictional Demo Only — Zero Real Data).", 18, 52);
     ctx.fillText('Seller must sign below before delivery. Interactive field is currently empty.', 18, 70);
 
     // Unsigned Seller Signature widget box (RED)
@@ -301,7 +301,7 @@ export function buildSamplePacketDocuments() {
       fileName: 'sample_water_disclosure_61-0.pdf',
       fileType: 'pdf',
       detectedDocType: 'water-disclosure-61-0',
-      detectedDocLabel: 'Water & Utility District Notice (61-0 style)',
+      detectedDocLabel: "Seller's Water Rights Disclosure (61-0 style)",
       pageCount: 1,
       extractionSource: 'deterministic',
       status: 'red',
@@ -334,7 +334,7 @@ export function buildSamplePacketDocuments() {
           ]
         : [],
       rows: [],
-      rawSnippet: 'Fictional Water & Utility District Notice (modeled on TX 61-0 naming). Fillable fields detected: District_Name (filled), Seller_Signature_1 (BLANK), Seller_Date_Signed_1 (BLANK).'
+      rawSnippet: "Fictional Seller's Water Rights Disclosure (modeled on TX 61-0 groundwater/surface water notice). Fillable fields detected: Water_Rights_Info (filled), Seller_Signature_1 (BLANK), Seller_Date_Signed_1 (BLANK)."
     }
   ];
 }

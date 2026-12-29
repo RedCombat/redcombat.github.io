@@ -15,7 +15,7 @@ export function getFileExtension(fileName) {
   return idx >= 0 ? s.slice(idx + 1) : '';
 }
 
-export async function routeFiles(fileList) {
+export async function routeFiles(fileList, options = {}) {
   const files = Array.from(fileList || []);
   const results = [];
   const notices = [];
@@ -36,6 +36,7 @@ export async function routeFiles(fileList) {
         pageCount: 0,
         extractionSource: 'deterministic',
         status: 'amber',
+        fileError: true,
         summary: 'Please Save As .docx or .pdf and re-upload.',
         flags: [
           {
@@ -58,17 +59,17 @@ export async function routeFiles(fileList) {
     }
 
     if (ext === 'pdf') {
-      results.push(await parsePdfFile(file));
+      results.push(await parsePdfFile(file, options));
       continue;
     }
 
     if (ext === 'docx') {
-      results.push(await parseDocxFile(file));
+      results.push(await parseDocxFile(file, options));
       continue;
     }
 
     if (ext === 'csv' || ext === 'xlsx' || ext === 'xls' || ext === 'ods') {
-      const sheetRes = await parseSpreadsheetFile(file);
+      const sheetRes = await parseSpreadsheetFile(file, options);
       results.push(sheetRes);
       if (Array.isArray(sheetRes.rows) && sheetRes.rows.length > 0) {
         extractedInvoiceRows.push(...sheetRes.rows);
@@ -91,6 +92,7 @@ export async function routeFiles(fileList) {
       pageCount: 0,
       extractionSource: 'deterministic',
       status: 'red',
+      fileError: true,
       summary: msg,
       errorMessage: msg,
       flags: [
