@@ -1,0 +1,629 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <!-- Strict CSP: connect-src 'none' blocks fetch/XHR/WebSocket/Beacon so uploaded files cannot leave this browser. -->
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net https://cdn.sheetjs.com; worker-src 'self' blob: https://cdn.jsdelivr.net; connect-src 'none'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'; form-action 'none';"
+  />
+  <!-- Offline-only CSP after running packet-check/vendor/download-vendor.* and setting USE_LOCAL_VENDOR = true:
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; worker-src 'self' blob:; connect-src 'none'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'; form-action 'none';" />
+  -->
+  <title>PacketCheck &amp; Sheet Helper — Browser-Only Pre-Flight Checker</title>
+  <meta
+    name="description"
+    content="Free, privacy-first browser tool that checks real estate offer packets for missing signatures and documents, and cleans messy vendor invoice spreadsheets. Nothing ever leaves your computer."
+  />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231d4ed8'/%3E%3Cpolyline points='23 11 14 21 9 16' fill='none' stroke='white' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="./ui/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Persistent Sticky Header -->
+    <header class="site-header">
+      <div class="container header-inner">
+        <button id="brandHomeBtn" type="button" class="brand" aria-label="Return to start screen">
+          <span class="brand-icon" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="20 6 9 17 4 12"></polyline>
+            </svg>
+          </span>
+          <span>
+            PacketCheck &amp; Sheet Helper
+            <span class="brand-sub">Human-First Pre-Flight Tool</span>
+          </span>
+        </button>
+
+        <div class="privacy-pill" role="status">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+            <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+          </svg>
+          <span>Runs in your browser — files never leave your computer</span>
+        </div>
+      </div>
+    </header>
+
+    <main class="container">
+      <!-- 1. Calm Light-Mode Landing Screen -->
+      <section id="heroView" class="hero">
+        <div class="hero-card">
+          <div class="mode-switch" role="tablist" aria-label="Choose checker mode">
+            <button id="modePacketBtn" type="button" class="mode-btn active" role="tab" aria-selected="true">
+              Real Estate Packet Check
+            </button>
+            <button id="modeInvoiceBtn" type="button" class="mode-btn" role="tab" aria-selected="false">
+              Vendor Invoice &amp; Sheet Helper
+            </button>
+          </div>
+
+          <h1 id="heroHeadline">Catch missing signatures &amp; docs in 2 minutes—not 2 hours.</h1>
+          <p id="heroSubtitle" class="hero-subtitle">
+            No logins, no downloads, and no blind AI guesswork. We spot blank signature areas, missing checklist pages, and spreadsheet errors—then put every surprise right in front of you to decide.
+          </p>
+
+          <div class="hero-cta-group">
+            <button id="primarySampleBtn" type="button" class="btn btn-primary btn-hero">
+              Try It With Sample Real Estate Packet (1 Click)
+            </button>
+            <div class="hero-sub-actions">
+              <button id="useOwnFilesBtn" type="button" class="btn btn-secondary btn-sm">
+                Use My Own Files
+              </button>
+              <button id="secondarySampleBtn" type="button" class="hero-secondary-link">
+                Or try Vendor Invoice &amp; Sheet Helper (12-row sample)
+              </button>
+            </div>
+          </div>
+
+          <!-- Shared Multi-File Drag-and-Drop Zone -->
+          <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Drop or select files to check locally">
+            <input
+              id="fileInput"
+              type="file"
+              multiple
+              accept=".pdf,.docx,.doc,.csv,.xlsx,.xls,.ods,.png,.jpg,.jpeg"
+              class="sr-only"
+            />
+            <div class="dropzone-icon" aria-hidden="true">
+              <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                <polyline points="17 8 12 3 7 8"></polyline>
+                <line x1="12" y1="3" x2="12" y2="15"></line>
+              </svg>
+            </div>
+            <div class="dropzone-title">Drop one or several files here together</div>
+            <div class="dropzone-hint">Click to browse from your computer — processed privately in this tab</div>
+            <div class="format-chips" aria-label="Supported file types">
+              <span class="format-chip">.pdf</span>
+              <span class="format-chip">.docx</span>
+              <span class="format-chip">.csv</span>
+              <span class="format-chip">.xlsx</span>
+              <span class="format-chip">.xls</span>
+              <span class="format-chip">.ods</span>
+              <span class="format-chip">.png / .jpg</span>
+            </div>
+          </div>
+
+          <div id="uploadNotice" class="notice-box" role="alert"></div>
+
+          <!-- 3-Color Review Guide -->
+          <div class="legend-grid">
+            <div class="legend-item amber">
+              <div class="legend-title"><span class="dot amber"></span>Needs Your Look</div>
+              <p>Blank-looking initials, scanned pages, duplicates, price jumps, or math mismatches.</p>
+            </div>
+            <div class="legend-item red">
+              <div class="legend-title"><span class="dot red"></span>Held Back Safely</div>
+              <p>Missing required documents, unsigned signature boxes, or unreadable totals like &ldquo;TBD&rdquo;.</p>
+            </div>
+            <div class="legend-item green">
+              <div class="legend-title"><span class="dot green"></span>Ready to Use</div>
+              <p>Clean documents and harmless formatting fixes with expandable before-and-after diffs.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Brief Loading Feedback -->
+      <section id="loadingView" class="loading-panel" aria-live="polite">
+        <div class="spinner"></div>
+        <div id="loadingText" style="font-size:1.1rem;font-weight:700;color:var(--text);">Checking your files...</div>
+        <div style="font-size:0.89rem;color:var(--text-soft);margin-top:4px;">Running local checks — nothing is uploaded anywhere</div>
+      </section>
+
+      <!-- 2. Main Interactive Workspace -->
+      <section id="workspaceView" class="workspace">
+        <div class="workspace-bar">
+          <div>
+            <span id="workspaceModeTag" class="workspace-mode-tag">Real Estate Packet Check</span>
+            <h2 id="datasetTitle" class="workspace-title">Sample Residential Offer Packet</h2>
+            <p id="datasetSub" class="workspace-sub">3 files uploaded • 1 required document missing</p>
+          </div>
+          <div id="workspaceActions" class="workspace-actions">
+            <!-- Packet mode buttons -->
+            <button id="copyEmailTopBtn" type="button" class="btn btn-primary btn-sm">Copy Missing-Items Email Draft</button>
+            <!-- Invoice mode buttons -->
+            <button id="copyCleanBtn" type="button" class="btn btn-primary btn-sm" style="display:none;">Copy Clean Table (TSV)</button>
+            <button id="downloadCsvBtn" type="button" class="btn btn-secondary btn-sm" style="display:none;">Download CSV</button>
+            <button id="downloadXlsxBtn" type="button" class="btn btn-secondary btn-sm" style="display:none;">Export Excel (.xlsx)</button>
+            <!-- Shared buttons -->
+            <button id="switchModeInWorkspaceBtn" type="button" class="btn btn-secondary btn-sm">Switch to Invoices</button>
+            <button id="startOverBtn" type="button" class="btn btn-secondary btn-sm">Start Over</button>
+          </div>
+        </div>
+
+        <!-- Workspace inline notices (e.g., .doc banner or OCR status) -->
+        <div id="workspaceNotice" class="notice-box" style="max-width:100%;margin-bottom:14px;" role="alert"></div>
+
+        <!-- 4 Clickable Summary Counter Cards -->
+        <div class="stats-grid">
+          <button type="button" class="stat-card amber" id="cardAmber">
+            <div class="stat-label">Needs Your Look</div>
+            <div class="stat-value" id="countAmber">0</div>
+            <div class="stat-hint">Jump to Amber</div>
+          </button>
+          <button type="button" class="stat-card red" id="cardRed">
+            <div class="stat-label">Held Back</div>
+            <div class="stat-value" id="countRed">0</div>
+            <div class="stat-hint">Jump to Red</div>
+          </button>
+          <button type="button" class="stat-card green" id="cardGreen">
+            <div class="stat-label">Ready to Use</div>
+            <div class="stat-value" id="countGreen">0</div>
+            <div class="stat-hint">View clean items</div>
+          </button>
+          <button type="button" class="stat-card total" id="cardFourth">
+            <div class="stat-label" id="labelFourth">Packet Checklist</div>
+            <div class="stat-value" id="valueFourth">2 / 4</div>
+            <div class="stat-hint" id="hintFourth">Open summary tab</div>
+          </button>
+        </div>
+
+        <!-- Live Progress Bar -->
+        <div id="progressCard" class="progress-card">
+          <div class="progress-top">
+            <span id="progressText">Reviewing items...</span>
+            <span id="progressPct">0% Reviewed</span>
+          </div>
+          <div class="progress-track">
+            <div id="progressFill" class="progress-fill" style="width: 0%;"></div>
+          </div>
+        </div>
+
+        <!-- Add More Files Strip -->
+        <div id="workspaceDropStrip" class="inline-drop-strip">
+          <span><strong>Add more files:</strong> Drop additional PDFs, Word docs, spreadsheets, or photos right here.</span>
+          <button id="addFilesBtn" type="button" class="btn btn-secondary btn-sm">Browse Files</button>
+        </div>
+
+        <!-- 4 Tabs (Zero Downloads Required) -->
+        <div class="tabs-bar" role="tablist">
+          <button id="tabBtnQueue" type="button" class="tab-btn active" role="tab" data-tab="queue">1. Review Queue</button>
+          <button id="tabBtnClean" type="button" class="tab-btn" role="tab" data-tab="clean">2. Clean Summary</button>
+          <button id="tabBtnThird" type="button" class="tab-btn" role="tab" data-tab="third">3. Missing-Items Email</button>
+          <button id="tabBtnOriginal" type="button" class="tab-btn" role="tab" data-tab="original">4. Original Input &amp; Log</button>
+        </div>
+
+        <!-- Tab 1: Review Queue (Amber open first, Red open second, Green collapsed) -->
+        <div id="tab-queue" class="tab-panel active">
+          <div id="bucketAmber" class="bucket">
+            <button type="button" class="bucket-header amber" data-toggle="bucketAmber">
+              <div class="bucket-title-wrap">
+                <span class="dot amber"></span>
+                <span class="bucket-title">Needs Your Look</span>
+                <span id="bucketCountAmber" class="bucket-count amber">0</span>
+                <span id="bucketDescAmber" class="bucket-desc">Please confirm visually before proceeding</span>
+              </div>
+              <span class="chevron" aria-hidden="true">▼</span>
+            </button>
+            <div id="listAmber" class="bucket-body"></div>
+          </div>
+
+          <div id="bucketRed" class="bucket">
+            <button type="button" class="bucket-header red" data-toggle="bucketRed">
+              <div class="bucket-title-wrap">
+                <span class="dot red"></span>
+                <span class="bucket-title">Held Back Safely</span>
+                <span id="bucketCountRed" class="bucket-count red">0</span>
+                <span id="bucketDescRed" class="bucket-desc">Missing required info or unsigned signature box</span>
+              </div>
+              <span class="chevron" aria-hidden="true">▼</span>
+            </button>
+            <div id="listRed" class="bucket-body"></div>
+          </div>
+
+          <div id="bucketGreen" class="bucket collapsed">
+            <button type="button" class="bucket-header green" data-toggle="bucketGreen">
+              <div class="bucket-title-wrap">
+                <span class="dot green"></span>
+                <span class="bucket-title">Ready to Use</span>
+                <span id="bucketCountGreen" class="bucket-count green">0</span>
+                <span id="bucketDescGreen" class="bucket-desc">Verified items and harmless formatting fixes (click to expand)</span>
+              </div>
+              <span class="chevron" aria-hidden="true">▼</span>
+            </button>
+            <div id="listGreen" class="bucket-body"></div>
+          </div>
+
+          <div id="bucketSkipped" class="bucket collapsed" style="display:none;">
+            <button type="button" class="bucket-header" data-toggle="bucketSkipped">
+              <div class="bucket-title-wrap">
+                <span class="bucket-title">Skipped / Not Needed</span>
+                <span id="bucketCountSkipped" class="bucket-count">0</span>
+                <span class="bucket-desc">Excluded from final clean output</span>
+              </div>
+              <span class="chevron" aria-hidden="true">▼</span>
+            </button>
+            <div id="listSkipped" class="bucket-body"></div>
+          </div>
+        </div>
+
+        <!-- Tab 2: Clean Summary (Packet) / Clean Final Table (Invoices) -->
+        <div id="tab-clean" class="tab-panel">
+          <div id="packetSummaryView" class="table-card">
+            <div class="table-card-header">
+              <h3 class="table-card-title">Checklist &amp; Packet Summary</h3>
+              <span class="badge green">Updates live as you review</span>
+            </div>
+            <div class="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Checklist Item</th>
+                    <th>Required</th>
+                    <th>File Name</th>
+                    <th>Status</th>
+                    <th>Your Note / Decision</th>
+                  </tr>
+                </thead>
+                <tbody id="packetSummaryBody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div id="invoiceCleanTableView" class="table-card" style="display:none;">
+            <div class="table-card-header">
+              <h3 class="table-card-title">Clean Ready Invoice Rows</h3>
+              <div class="card-actions" style="margin-top:0;">
+                <button id="copyCleanTabBtn" type="button" class="btn btn-primary btn-sm">Copy Clean Table (TSV)</button>
+                <button id="downloadCsvTabBtn" type="button" class="btn btn-secondary btn-sm">Download CSV</button>
+                <button id="downloadXlsxTabBtn" type="button" class="btn btn-secondary btn-sm">Export Excel (.xlsx)</button>
+              </div>
+            </div>
+            <div class="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Row #</th>
+                    <th>Source File</th>
+                    <th>Vendor</th>
+                    <th>Invoice #</th>
+                    <th>Date</th>
+                    <th>Item</th>
+                    <th class="num">Qty</th>
+                    <th class="num">Unit Price</th>
+                    <th class="num">Line Total</th>
+                  </tr>
+                </thead>
+                <tbody id="cleanTableBody"></tbody>
+                <tfoot id="cleanTableFoot"></tfoot>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab 3: Missing-Items Email (Packet) / Change Log (Invoices) -->
+        <div id="tab-third" class="tab-panel">
+          <div id="emailDraftView" class="email-card">
+            <p class="email-note">
+              This draft updates automatically as you mark items Verified, Needs Client Signature, or Held Back. Copy it into your own email app—this tool <strong>never sends anything automatically</strong>.
+            </p>
+            <div class="email-controls">
+              <div class="email-field">
+                <label for="emailRecipientInput">Recipient Name</label>
+                <input id="emailRecipientInput" type="text" value="Jordan &amp; Taylor" placeholder="Client or Agent name" />
+              </div>
+              <div class="email-field">
+                <label for="emailPropertyInput">Property / Packet Label</label>
+                <input id="emailPropertyInput" type="text" value="412 Cedar Ridge Ln" placeholder="Address or deal label" />
+              </div>
+              <div class="email-field">
+                <label for="emailSenderInput">Sign-off Name</label>
+                <input id="emailSenderInput" type="text" value="Your Transaction Coordinator" placeholder="Your name" />
+              </div>
+            </div>
+            <div class="email-field" style="margin-bottom:12px;">
+              <label for="emailSubjectInput">Subject Line</label>
+              <input id="emailSubjectInput" type="text" readonly />
+            </div>
+            <div class="email-field" style="margin-bottom:14px;">
+              <label for="emailBodyTextarea">Email Body (safe to edit before copying)</label>
+              <textarea id="emailBodyTextarea"></textarea>
+            </div>
+            <div class="card-actions">
+              <button id="copyEmailTabBtn" type="button" class="btn btn-primary">Copy Email Draft</button>
+              <button id="resetEmailDraftBtn" type="button" class="btn btn-secondary">Refresh From Current Queue</button>
+            </div>
+          </div>
+
+          <div id="invoiceLogView" class="table-card" style="display:none;">
+            <div class="table-card-header">
+              <h3 class="table-card-title">Complete Change &amp; Review Log</h3>
+              <span class="badge">Timestamped audit trail</span>
+            </div>
+            <div class="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Time</th>
+                    <th>Item</th>
+                    <th>Who</th>
+                    <th>Field</th>
+                    <th>Before</th>
+                    <th>After</th>
+                    <th>Note</th>
+                  </tr>
+                </thead>
+                <tbody id="invoiceLogBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab 4: Original Input & Log -->
+        <div id="tab-original" class="tab-panel">
+          <div id="originalInvoiceView" class="table-card" style="display:none;">
+            <div class="table-card-header">
+              <h3 class="table-card-title">Original Untouched Invoice Rows</h3>
+              <span class="badge">Read-only snapshot</span>
+            </div>
+            <div class="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Row #</th>
+                    <th>Source File</th>
+                    <th>Vendor</th>
+                    <th>Invoice #</th>
+                    <th>Date</th>
+                    <th>Item</th>
+                    <th class="num">Qty</th>
+                    <th class="num">Unit Price</th>
+                    <th class="num">Line Total</th>
+                  </tr>
+                </thead>
+                <tbody id="originalTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div id="originalPacketView" class="table-card">
+            <div class="table-card-header">
+              <h3 class="table-card-title">Uploaded Files &amp; Extracted Text Snippets</h3>
+              <span class="badge">Read-only snapshot</span>
+            </div>
+            <div class="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>File</th>
+                    <th>Type</th>
+                    <th>Pages</th>
+                    <th>Source</th>
+                    <th>Preview Snippet</th>
+                  </tr>
+                </thead>
+                <tbody id="originalPacketBody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div id="packetAuditLogCard" class="table-card">
+            <div class="table-card-header">
+              <h3 class="table-card-title">Activity &amp; Review Log</h3>
+              <span class="badge">Every check &amp; click recorded</span>
+            </div>
+            <div class="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Time</th>
+                    <th>Item</th>
+                    <th>Who</th>
+                    <th>Field</th>
+                    <th>Before</th>
+                    <th>After</th>
+                    <th>Note</th>
+                  </tr>
+                </thead>
+                <tbody id="packetLogBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Non-legal-advice Footer + Legal & Feedback Links -->
+    <footer class="site-footer">
+      <div class="container footer-inner">
+        <p class="footer-disclaimer">
+          Pre-flight helper only &mdash; flags missing documents, formatting issues, and spots that look unsigned. <strong>Not legal advice</strong> and not a brokerage compliance archive. Designed to sit <em>upstream</em> of systems like Dotloop or SkySlope.
+        </p>
+        <div class="footer-links">
+          <button id="footerTermsBtn" type="button" class="footer-link-btn">Terms of Use</button>
+          <button id="footerPrivacyBtn" type="button" class="footer-link-btn">Privacy Note</button>
+          <a
+            class="feedback-link"
+            href="https://github.com/RedCombat"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Share Quick Feedback
+          </a>
+        </div>
+      </div>
+    </footer>
+  </div>
+
+  <!-- Clickwrap Gate Modal (Shown Before "Use My Own Files"; never blocks fictional sample demos) -->
+  <div id="clickwrapGateModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="clickwrapTitle">
+    <div class="modal-box modal-box-md">
+      <div class="modal-header">
+        <h3 id="clickwrapTitle" class="modal-title">Before You Open Your Own Files</h3>
+        <button id="clickwrapCloseBtn" type="button" class="btn btn-secondary btn-sm" aria-label="Close">Close</button>
+      </div>
+      <div class="modal-body modal-body-text">
+        <p class="modal-lead">
+          This free preview runs inside your web browser. Before picking or dropping your own files, please read and confirm both boxes below:
+        </p>
+
+        <label class="gate-check" for="gateCheckNoPii">
+          <input id="gateCheckNoPii" type="checkbox" />
+          <span>
+            I confirm my files contain <strong>NO</strong> Social Security numbers, Tax IDs, driver's license or passport numbers, bank or credit card numbers, medical/HIPAA records, or third-party personal data I do not have permission to review.
+          </span>
+        </label>
+
+        <label class="gate-check" for="gateCheckTerms">
+          <input id="gateCheckTerms" type="checkbox" />
+          <span>
+            I have read and agree to the Terms of Use and Privacy Note. I understand this is a free &ldquo;AS-IS&rdquo; helper (not legal, tax, or compliance advice) and a human must verify every result before relying on it.
+          </span>
+        </label>
+
+        <div class="gate-legal-links">
+          <button id="gateViewTermsBtn" type="button" class="hero-secondary-link">View Terms of Use</button>
+          <span aria-hidden="true">|</span>
+          <button id="gateViewPrivacyBtn" type="button" class="hero-secondary-link">View Privacy Note</button>
+        </div>
+
+        <div class="modal-actions">
+          <button id="gateAcceptBtn" type="button" class="btn btn-primary" disabled>
+            Accept &amp; Choose My Files
+          </button>
+          <button id="gateCancelBtn" type="button" class="btn btn-secondary">
+            Cancel &mdash; Try Sample Demo Instead
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Terms of Use Modal -->
+  <div id="termsModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="termsTitle">
+    <div class="modal-box modal-box-lg">
+      <div class="modal-header">
+        <h3 id="termsTitle" class="modal-title">Terms of Use &mdash; Pre-Flight Document &amp; Sheet Helper</h3>
+        <button id="termsCloseBtn" type="button" class="btn btn-secondary btn-sm">Close</button>
+      </div>
+      <div class="modal-body modal-body-text modal-scroll">
+        <p class="legal-meta">
+          <strong>Effective Date:</strong> December 29, 2026<br />
+          <strong>Operator:</strong> Aiden Gravett (&ldquo;Operator&rdquo;), San Antonio, Texas<br />
+          <strong>Site:</strong> <a href="https://redcombat.github.io/packet-check/" target="_blank" rel="noopener noreferrer">https://redcombat.github.io/packet-check/</a><br />
+          <strong>Contact:</strong> <a href="mailto:gravettaiden@gmail.com">gravettaiden@gmail.com</a>
+        </p>
+
+        <p>By checking the confirmation boxes and clicking &ldquo;Accept &amp; Choose My Files,&rdquo; you agree to these Terms of Use. If you do not agree, please do not upload or process your own files on this page (you may still view the built-in fictional sample demo).</p>
+
+        <h4>1. Purpose of This Tool (No Professional Advice)</h4>
+        <p>This tool is a free, experimental browser utility designed to help humans spot formatting issues, missing checklist items, and potential blank fields or signature spots. <strong>It is not legal advice, tax advice, accounting advice, brokerage compliance approval, or a substitute for professional review or mandated transaction systems.</strong> Every flag, score, summary, and draft email must be independently checked by a qualified human before you send, sign, pay, or submit anything.</p>
+
+        <h4>2. Prohibited Files &amp; Your Responsibility</h4>
+        <p>You may only load files that you own or have legal authority to review. You agree <strong>not</strong> to load files containing:</p>
+        <ul>
+          <li>Social Security numbers, Individual Taxpayer Identification Numbers, or government-issued ID numbers (such as driver's license or passport numbers);</li>
+          <li>Payment card numbers, bank routing/account numbers, or account passwords/PINs;</li>
+          <li>Protected health information (HIPAA records) or confidential medical files;</li>
+          <li>Highly sensitive HR, payroll, or third-party personal records you are not authorized to process.</li>
+        </ul>
+        <p>Automated browser checks (such as pattern scanning for likely ID or card numbers) can miss unusual formats, images, or handwriting. You remain responsible for what you choose to open on your device.</p>
+
+        <h4>3. Local Processing &amp; Availability</h4>
+        <p>This preview is designed to read and process selected files inside your browser tab without transmitting file contents to Operator's servers. Operator does not review, back up, recover, or retain your files. Access to this free preview may change, pause, or end at any time without notice.</p>
+
+        <h4>4. Acceptable Use &amp; Ownership</h4>
+        <p>You may not use this tool to violate applicable law, bypass security controls, scrape or disrupt hosting infrastructure, or misrepresent outputs as certified compliance approvals. Your files remain yours; the website code, interface design, and sample datasets remain owned by Operator.</p>
+
+        <h4>5. Disclaimer of Warranties</h4>
+        <p><strong>THIS TOOL AND ALL OUTPUTS ARE PROVIDED &ldquo;AS IS&rdquo; AND &ldquo;AS AVAILABLE,&rdquo; WITH ALL FAULTS. TO THE FULLEST EXTENT PERMITTED BY APPLICABLE LAW, OPERATOR DISCLAIMS ALL WARRANTIES, EXPRESS OR IMPLIED, INCLUDING IMPLIED WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, ACCURACY, AND NON-INFRINGEMENT. OPERATOR DOES NOT WARRANT THAT THIS TOOL WILL DETECT EVERY ERROR, MISSING SIGNATURE, DUPLICATE CHARGE, OR SENSITIVE IDENTIFIER, OR THAT IT WILL OPERATE WITHOUT INTERRUPTION.</strong></p>
+
+        <h4>6. Limitation of Liability</h4>
+        <p><strong>TO THE FULLEST EXTENT PERMITTED BY APPLICABLE LAW, IN NO EVENT WILL OPERATOR BE LIABLE FOR ANY INDIRECT, INCIDENTAL, SPECIAL, CONSEQUENTIAL, OR PUNITIVE DAMAGES&mdash;INCLUDING MISSED CLOSINGS, LATE FEES, OVERPAYMENTS, OR DATA DISCLOSURES CAUSED BY USER INPUT&mdash;ARISING OUT OF OR RELATED TO YOUR USE OF THIS FREE TOOL, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGES. TO THE EXTENT LIABILITY CANNOT BE EXCLUDED, NOTHING IN THESE TERMS LIMITS LIABILITY FOR FRAUD, INTENTIONAL MISCONDUCT, OR ANY RIGHT OR REMEDY THAT CANNOT BE WAIVED UNDER TEXAS OR FEDERAL LAW.</strong></p>
+
+        <h4>7. Third-Party Links &amp; Feedback</h4>
+        <p>If you click &ldquo;Share Quick Feedback,&rdquo; you leave this tool for an external page (such as GitHub or email). Do not paste personal records, client names, or sensitive IDs into feedback messages.</p>
+
+        <h4>8. Governing Law &amp; Venue</h4>
+        <p>These Terms are governed by the laws of the State of Texas, without regard to conflict-of-law rules. Any dispute arising from these Terms or this tool that is brought in court will be filed in the state or federal courts located in Bexar County, Texas, unless applicable law requires otherwise.</p>
+
+        <h4>9. Updates</h4>
+        <p>Operator may update these Terms as features change. Any updated version will show a new Effective Date above and require fresh confirmation before you process new files.</p>
+
+        <p>Questions about these Terms: <a href="mailto:gravettaiden@gmail.com">gravettaiden@gmail.com</a></p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Privacy Note Modal -->
+  <div id="privacyModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="privacyTitle">
+    <div class="modal-box modal-box-lg">
+      <div class="modal-header">
+        <h3 id="privacyTitle" class="modal-title">Privacy Note &mdash; Pre-Flight Document &amp; Sheet Helper</h3>
+        <button id="privacyCloseBtn" type="button" class="btn btn-secondary btn-sm">Close</button>
+      </div>
+      <div class="modal-body modal-body-text modal-scroll">
+        <p class="legal-meta">
+          <strong>Effective Date:</strong> December 29, 2026<br />
+          <strong>Operator:</strong> Aiden Gravett (<a href="mailto:gravettaiden@gmail.com">gravettaiden@gmail.com</a>)
+        </p>
+
+        <p>This Privacy Note describes how this browser-only page actually handles information&mdash;no recycled legal boilerplate.</p>
+
+        <h4>1. Files You Open Stay in Your Browser</h4>
+        <p>When you drop or select a spreadsheet, Word document, PDF, or image on <code>redcombat.github.io/packet-check/</code>:</p>
+        <ul>
+          <li>Parsing, cleanup checks, thumbnail previews, and export generation run locally inside your browser tab's memory.</li>
+          <li>Your file contents are <strong>not</strong> uploaded to, stored on, or readable by Operator.</li>
+          <li>This page does not use cookies, ad trackers, session-replay scripts, or browser storage (<code>localStorage</code>, <code>sessionStorage</code>, or <code>IndexedDB</code>) to save your files.</li>
+          <li>Closing or refreshing the browser tab clears your processed data from active page memory.</li>
+        </ul>
+        <p><em>(If you click an optional feature that fetches an extra language pack&mdash;such as optional browser OCR&mdash;your browser downloads that public library file once, while your document itself stays inside the browser.)</em></p>
+
+        <h4>2. Standard Web Hosting Metadata</h4>
+        <p>This static page is hosted on GitHub Pages. When your browser requests the page itself, standard web hosting infrastructure (GitHub) may automatically log basic network and technical metadata&mdash;such as your IP address, browser type, and timestamp&mdash;to deliver the site and prevent abuse, subject to GitHub's own privacy practices.</p>
+
+        <h4>3. If You Send Feedback</h4>
+        <p>Submitting feedback or emailing <a href="mailto:gravettaiden@gmail.com">gravettaiden@gmail.com</a> happens outside this tool. Operator will see whatever email address, handle, and message text you choose to send. Please do <strong>not</strong> attach client files, SSNs, or personal records to feedback messages.</p>
+
+        <h4>4. Sensitive Data Guardrail</h4>
+        <p>This tool does not ask for or intentionally collect Social Security numbers, government IDs, payment card numbers, or health records. A local pattern scan tries to halt processing if text looks like an SSN or card number, but automated checks are not foolproof&mdash;please keep sensitive records out of this preview.</p>
+
+        <h4>5. Changes &amp; Contact</h4>
+        <p>If this tool ever adds server-side or paid features in the future, this Privacy Note will be updated before any file leaves your browser. Contact <a href="mailto:gravettaiden@gmail.com">gravettaiden@gmail.com</a> with any questions.</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Thumbnail Crop Lightbox Modal -->
+  <div id="lightboxModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="lightboxTitle">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3 id="lightboxTitle" class="modal-title">Preview</h3>
+        <button id="lightboxCloseBtn" type="button" class="btn btn-secondary btn-sm">Close</button>
+      </div>
+      <div class="modal-body">
+        <img id="lightboxImg" src="" alt="Enlarged document crop preview" />
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
