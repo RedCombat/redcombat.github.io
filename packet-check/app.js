@@ -4,17 +4,27 @@
  * dynamic Missing-Items Email draft, and optional lazy exports/OCR.
  */
 
-import { TEXAS_PACKET_CHECKLIST } from './config/checklists.js';
+import {
+  buildEffectiveChecklist,
+  clampPriceJumpThreshold,
+  createCustomChecklistItem,
+  loadUserPreferences,
+  resetUserPreferences,
+  saveUserPreferences
+} from './config/userSettings.js';
 import { SAMPLE_INVOICE_META, SAMPLE_RAW_INVOICES } from './data/sampleInvoices.js';
 import { SAMPLE_PACKET_META, buildSamplePacketDocuments } from './data/samplePacket.js';
 import { appendLog, createLogEntry } from './engine/auditLog.js';
-import { buildMissingItemsEmail } from './engine/emailDraft.js';
+import { buildCoverSheetData, buildCoverSheetText } from './engine/coverSheet.js';
+import { buildMissingItemsEmail, buildMissingItemsSms } from './engine/emailDraft.js';
 import {
+  computeInvoiceImpact,
   formatCurrency,
   processInvoiceRows,
   validateEditedInvoiceRow
 } from './engine/invoiceRules.js';
 import {
+  computePacketImpact,
   countPacketBuckets,
   evaluatePacket,
   getPacketReadinessLine
@@ -54,17 +64,28 @@ const state = {
   checklistStatus: [],
   packetFileStats: { usableCount: 0, blockedCount: 0, errorCount: 0 },
   emailCustomEdited: false,
+  smsCustomEdited: false,
+  followUpChannel: 'email', // 'email' | 'sms'
   emailMeta: {
     recipientName: 'Jordan & Taylor',
     propertyLabel: '412 Cedar Ridge Ln',
     senderName: 'Your Transaction Coordinator'
   },
   // Invoice / Sheet Helper state
+  invoiceBaseRows: [],
   invoiceRows: [],
   invoiceLogs: [],
   invoiceGuardrailDocs: [],
   invoiceMapperSheets: [],
-  editingRowId: null
+  editingRowId: null,
+  // User-configurable non-sensitive rule settings ONLY (never uploaded files)
+  prefs: loadUserPreferences(),
+  // Optional in-memory reviewer name for printable Cover Sheet
+  coverReviewerName: '',
+  // Full-page crop lightbox navigation state
+  lightboxItems: [],
+  lightboxIndex: 0,
+  lightboxViewMode: 'both' // 'both' | 'crop' | 'page'
 };
 
 const dom = {
@@ -84,11 +105,16 @@ const dom = {
   workspaceDropStrip: document.getElementById('workspaceDropStrip'),
   addFilesBtn: document.getElementById('addFilesBtn'),
   addFilesTopBtn: document.getElementById('addFilesTopBtn'),
+  customizeRulesBtn: document.getElementById('customizeRulesBtn'),
   switchModeStartOverBtn: document.getElementById('switchModeStartOverBtn'),
   activeModeSummary: document.getElementById('activeModeSummary'),
   fileInput: document.getElementById('fileInput'),
   uploadNotice: document.getElementById('uploadNotice'),
   workspaceNotice: document.getElementById('workspaceNotice'),
+  impactBanner: document.getElementById('impactBanner'),
+  impactBannerTitle: document.getElementById('impactBannerTitle'),
+  impactBannerSub: document.getElementById('impactBannerSub'),
+  impactBannerActionBtn: document.getElementById('impactBannerActionBtn'),
   workspaceModeTag: document.getElementById('workspaceModeTag'),
   datasetTitle: document.getElementById('datasetTitle'),
   datasetSub: document.getElementById('datasetSub'),
@@ -98,6 +124,7 @@ const dom = {
   copyCleanBtn: document.getElementById('copyCleanBtn'),
   downloadCsvBtn: document.getElementById('downloadCsvBtn'),
   downloadXlsxBtn: document.getElementById('downloadXlsxBtn'),
+  coverSheetBtn: document.getElementById('coverSheetBtn'),
   switchModeInWorkspaceBtn: document.getElementById('switchModeInWorkspaceBtn'),
   startOverBtn: document.getElementById('startOverBtn'),
   cardAmber: document.getElementById('cardAmber'),
@@ -142,6 +169,10 @@ const dom = {
   downloadCsvTabBtn: document.getElementById('downloadCsvTabBtn'),
   downloadXlsxTabBtn: document.getElementById('downloadXlsxTabBtn'),
   emailDraftView: document.getElementById('emailDraftView'),
+  followUpEmailBtn: document.getElementById('followUpEmailBtn'),
+  followUpSmsBtn: document.getElementById('followUpSmsBtn'),
+  emailComposerPane: document.getElementById('emailComposerPane'),
+  smsComposerPane: document.getElementById('smsComposerPane'),
   emailRecipientInput: document.getElementById('emailRecipientInput'),
   emailPropertyInput: document.getElementById('emailPropertyInput'),
   emailSenderInput: document.getElementById('emailSenderInput'),
@@ -149,6 +180,10 @@ const dom = {
   emailBodyTextarea: document.getElementById('emailBodyTextarea'),
   copyEmailTabBtn: document.getElementById('copyEmailTabBtn'),
   resetEmailDraftBtn: document.getElementById('resetEmailDraftBtn'),
+  smsBodyTextarea: document.getElementById('smsBodyTextarea'),
+  smsCharCount: document.getElementById('smsCharCount'),
+  copySmsBtn: document.getElementById('copySmsBtn'),
+  resetSmsDraftBtn: document.getElementById('resetSmsDraftBtn'),
   invoiceLogView: document.getElementById('invoiceLogView'),
   invoiceLogBody: document.getElementById('invoiceLogBody'),
   originalInvoiceView: document.getElementById('originalInvoiceView'),
@@ -159,8 +194,43 @@ const dom = {
   packetLogBody: document.getElementById('packetLogBody'),
   lightboxModal: document.getElementById('lightboxModal'),
   lightboxTitle: document.getElementById('lightboxTitle'),
+  lightboxCounter: document.getElementById('lightboxCounter'),
+  lightboxToggleBar: document.getElementById('lightboxToggleBar'),
+  lightboxViewBothBtn: document.getElementById('lightboxViewBothBtn'),
+  lightboxViewCropBtn: document.getElementById('lightboxViewCropBtn'),
+  lightboxViewPageBtn: document.getElementById('lightboxViewPageBtn'),
+  lightboxGrid: document.getElementById('lightboxGrid'),
+  lightboxCropPane: document.getElementById('lightboxCropPane'),
   lightboxImg: document.getElementById('lightboxImg'),
+  lightboxCropCaption: document.getElementById('lightboxCropCaption'),
+  lightboxPagePane: document.getElementById('lightboxPagePane'),
+  lightboxPageImg: document.getElementById('lightboxPageImg'),
+  lightboxHighlightRect: document.getElementById('lightboxHighlightRect'),
+  lightboxHighlightTag: document.getElementById('lightboxHighlightTag'),
+  lightboxFooter: document.getElementById('lightboxFooter'),
+  lightboxPrevBtn: document.getElementById('lightboxPrevBtn'),
+  lightboxNextBtn: document.getElementById('lightboxNextBtn'),
   lightboxCloseBtn: document.getElementById('lightboxCloseBtn'),
+  coverSheetModal: document.getElementById('coverSheetModal'),
+  coverSheetCloseBtn: document.getElementById('coverSheetCloseBtn'),
+  coverReviewerInput: document.getElementById('coverReviewerInput'),
+  copyCoverTextBtn: document.getElementById('copyCoverTextBtn'),
+  printCoverBtn: document.getElementById('printCoverBtn'),
+  coverSheetContent: document.getElementById('coverSheetContent'),
+  rulesModal: document.getElementById('rulesModal'),
+  rulesModalTitle: document.getElementById('rulesModalTitle'),
+  rulesCloseBtn: document.getElementById('rulesCloseBtn'),
+  rulesInvoiceSection: document.getElementById('rulesInvoiceSection'),
+  rulesPacketSection: document.getElementById('rulesPacketSection'),
+  priceJumpRange: document.getElementById('priceJumpRange'),
+  priceJumpNumber: document.getElementById('priceJumpNumber'),
+  priceJumpDisplay: document.getElementById('priceJumpDisplay'),
+  checklistEditorList: document.getElementById('checklistEditorList'),
+  newChecklistItemInput: document.getElementById('newChecklistItemInput'),
+  newChecklistRequiredCheck: document.getElementById('newChecklistRequiredCheck'),
+  addChecklistItemBtn: document.getElementById('addChecklistItemBtn'),
+  resetRulesBtn: document.getElementById('resetRulesBtn'),
+  rulesDoneBtn: document.getElementById('rulesDoneBtn'),
   footerTermsBtn: document.getElementById('footerTermsBtn'),
   footerPrivacyBtn: document.getElementById('footerPrivacyBtn'),
   clickwrapGateModal: document.getElementById('clickwrapGateModal'),
@@ -221,9 +291,10 @@ function setLandingMode(mode, updateUrl = true) {
     dom.primarySampleBtn.textContent = 'Try It With Sample Real Estate Packet (1 Click)';
     dom.secondarySampleBtn.textContent = 'Or try Vendor Invoice & Sheet Helper (12-row sample)';
   } else {
+    const t = state.prefs.priceJumpThresholdPct;
     dom.heroHeadline.textContent = 'Turn messy vendor spreadsheets into clean, checked numbers.';
     dom.heroSubtitle.textContent =
-      'Clean spacing, dates (YYYY-MM-DD), and currency automatically while flagging duplicate invoices, >15% price jumps, math mismatches, and unreadable totals like "TBD".';
+      `Clean spacing, dates (YYYY-MM-DD), and currency automatically while flagging duplicate invoices, >${t}% price jumps, math mismatches, and unreadable totals like "TBD".`;
     dom.primarySampleBtn.textContent = 'Try Sample Vendor Invoices (1 Click)';
     dom.secondarySampleBtn.textContent = 'Or try Real Estate Pre-Flight Packet Check (4-doc sample)';
   }
@@ -290,7 +361,8 @@ function formatUsableStatusText(stats) {
 function loadSamplePacket() {
   runWithBriefLoader('Checking 4-document residential offer packet...', () => {
     const sampleDocs = buildSamplePacketDocuments();
-    const evaluated = evaluatePacket(sampleDocs, TEXAS_PACKET_CHECKLIST);
+    const checklist = buildEffectiveChecklist(state.prefs.packetChecklistItems);
+    const evaluated = evaluatePacket(sampleDocs, checklist);
     state.activeMode = 'packet';
     state.datasetTitle = SAMPLE_PACKET_META.title;
     state.datasetSub = SAMPLE_PACKET_META.subtitle;
@@ -299,6 +371,7 @@ function loadSamplePacket() {
     state.checklistStatus = evaluated.checklistStatus;
     state.packetFileStats = evaluated.fileStats;
     state.emailCustomEdited = false;
+    state.smsCustomEdited = false;
     state.emailMeta = {
       recipientName: 'Jordan & Taylor',
       propertyLabel: '412 Cedar Ridge Ln',
@@ -309,13 +382,16 @@ function loadSamplePacket() {
 }
 
 function loadSampleInvoices(customRows = null, customTitle = null, customSub = null) {
-  const rawRows = customRows || SAMPLE_RAW_INVOICES;
+  const rawRows = (customRows || SAMPLE_RAW_INVOICES).map((r) => ({ ...r }));
   runWithBriefLoader(`Checking ${rawRows.length} invoice rows...`, () => {
-    const processed = processInvoiceRows(rawRows);
+    const processed = processInvoiceRows(rawRows, {
+      priceJumpThresholdPct: state.prefs.priceJumpThresholdPct
+    });
     state.activeMode = 'invoice';
     state.datasetTitle = customTitle || SAMPLE_INVOICE_META.title;
     state.datasetSub =
       customSub || `${rawRows.length} rows checked • Auto-fixes logged • Nothing changed without your say-so`;
+    state.invoiceBaseRows = rawRows;
     state.invoiceRows = processed.rows;
     state.invoiceLogs = processed.logs;
     state.invoiceGuardrailDocs = [];
@@ -325,7 +401,8 @@ function loadSampleInvoices(customRows = null, customTitle = null, customSub = n
 }
 
 function applyEvaluatedPacketState(rawUploadedDocs, titlePrefix = 'Uploaded Packet') {
-  const evaluated = evaluatePacket(rawUploadedDocs, TEXAS_PACKET_CHECKLIST);
+  const checklist = buildEffectiveChecklist(state.prefs.packetChecklistItems);
+  const evaluated = evaluatePacket(rawUploadedDocs, checklist);
   state.activeMode = 'packet';
   state.packetDocs = evaluated.documents;
   state.packetLogs = evaluated.logs;
@@ -364,7 +441,7 @@ async function handleFiles(fileList, appendToWorkspace = false, explicitMode = n
     if (targetMode === 'invoice') {
       const existingRaw =
         appendToWorkspace && state.activeMode === 'invoice'
-          ? state.invoiceRows.map((r) => ({ ...r.original }))
+          ? state.invoiceBaseRows.map((r) => ({ ...r }))
           : [];
       const existingGuardrails =
         appendToWorkspace && state.activeMode === 'invoice'
@@ -393,9 +470,12 @@ async function handleFiles(fileList, appendToWorkspace = false, explicitMode = n
 
       const newInvoiceRows = standardInvoiceResults.flatMap((r) => r.rows || []);
       const combined = [...existingRaw, ...newInvoiceRows];
-      const processed = processInvoiceRows(combined);
+      const processed = processInvoiceRows(combined, {
+        priceJumpThresholdPct: state.prefs.priceJumpThresholdPct
+      });
 
       state.activeMode = 'invoice';
+      state.invoiceBaseRows = combined;
       state.invoiceRows = processed.rows;
       state.invoiceLogs = processed.logs;
       state.invoiceGuardrailDocs = [...existingGuardrails, ...blockedOrErrored];
@@ -437,6 +517,7 @@ async function handleFiles(fileList, appendToWorkspace = false, explicitMode = n
           : [];
       applyEvaluatedPacketState([...baseDocs, ...results]);
       state.emailCustomEdited = false;
+      state.smsCustomEdited = false;
       state.emailMeta.propertyLabel = 'your uploaded packet';
       syncEmailInputsFromState();
     }
@@ -499,7 +580,7 @@ function renderWorkspace() {
 
   // Tab labels
   dom.tabBtnClean.textContent = isPacket ? '2. Clean Summary' : '2. Clean Final Table';
-  dom.tabBtnThird.textContent = isPacket ? '3. Missing-Items Email' : '3. Change Log';
+  dom.tabBtnThird.textContent = isPacket ? '3. Follow-Up (Email / SMS)' : '3. Change Log';
   dom.tabBtnOriginal.textContent = '4. Original Input & Log';
 
   // Toggle tab bodies
@@ -556,8 +637,15 @@ function renderPacketWorkspace() {
     state.packetFileStats.usableCount > 0 && readiness.allClear
   );
 
+  const impact = computePacketImpact(state.packetDocs, 4);
+  dom.impactBanner.classList.toggle('all-clear', impact.allClear);
+  dom.impactBannerTitle.textContent = impact.headline;
+  dom.impactBannerSub.textContent = impact.subline;
+  dom.impactBannerActionBtn.style.display = 'inline-flex';
+  dom.impactBannerActionBtn.textContent = 'Copy Follow-Up (Email / SMS)';
+
   const handlers = {
-    onZoomCrop: (dataUrl, label) => openLightbox(dataUrl, label),
+    onZoomCrop: (dataUrl, label, meta) => openLightbox(dataUrl, label, meta),
     onSetDocDecision: (doc, newStatus, decision, note) => {
       const prev = doc.status;
       doc.status = newStatus;
@@ -571,8 +659,9 @@ function renderPacketWorkspace() {
         note
       });
       state.emailCustomEdited = false;
+      state.smsCustomEdited = false;
       renderWorkspace();
-      showToast(`${doc.checklistLabel} updated — email draft refreshed.`);
+      showToast(`${doc.checklistLabel} updated — follow-up drafts refreshed.`);
     },
     onRunOcr: async (doc) => {
       try {
@@ -700,10 +789,15 @@ function renderPacketWorkspace() {
       );
     });
 
-  // Tab 3: Missing-Items Email Draft
+  // Tab 3: Missing-Items Email & Quick Text (SMS) Draft
+  syncFollowUpChannelUi();
   if (!state.emailCustomEdited) {
     refreshEmailDraftFromQueue();
   }
+  if (!state.smsCustomEdited) {
+    refreshSmsDraftFromQueue();
+  }
+  updateSmsCharCount();
 
   // Tab 4: Original Uploaded Files & Audit Log
   clear(dom.originalPacketBody);
@@ -772,9 +866,12 @@ function renderInvoiceWorkspace() {
             unitPrice: mapping.unitPrice >= 0 ? String(r[mapping.unitPrice] ?? '') : '',
             lineTotal: mapping.lineTotal >= 0 ? String(r[mapping.lineTotal] ?? '') : ''
           }));
-          const existingRaw = state.invoiceRows.map((r) => ({ ...r.original }));
+          const existingRaw = state.invoiceBaseRows.map((r) => ({ ...r }));
           const combined = [...existingRaw, ...mappedRows];
-          const processed = processInvoiceRows(combined);
+          const processed = processInvoiceRows(combined, {
+            priceJumpThresholdPct: state.prefs.priceJumpThresholdPct
+          });
+          state.invoiceBaseRows = combined;
           state.invoiceRows = processed.rows;
           state.invoiceLogs = processed.logs;
           state.invoiceMapperSheets = state.invoiceMapperSheets.filter((s) => s.fileName !== sheet.fileName);
@@ -807,11 +904,17 @@ function renderInvoiceWorkspace() {
   dom.valueFourth.textContent = formatCurrency(cleanTotal);
   dom.hintFourth.textContent = 'Updates live as you approve';
 
+  const impact = computeInvoiceImpact(state.invoiceRows);
+  dom.impactBanner.classList.toggle('all-clear', impact.allClear);
+  dom.impactBannerTitle.textContent = impact.headline;
+  dom.impactBannerSub.textContent = impact.subline;
+  dom.impactBannerActionBtn.style.display = 'none';
+
   dom.bucketCountAmber.textContent = amberRows.length;
   dom.bucketCountRed.textContent = redRows.length;
   dom.bucketCountGreen.textContent = greenRows.length;
   dom.bucketCountSkipped.textContent = skippedRows.length;
-  dom.bucketDescAmber.textContent = 'Possible duplicates, >15% price jumps, or math mismatches';
+  dom.bucketDescAmber.textContent = `Possible duplicates, >${state.prefs.priceJumpThresholdPct}% price jumps, or math mismatches`;
   dom.bucketDescRed.textContent = 'Missing required identifiers or unreadable totals like "TBD"';
   dom.bucketDescGreen.textContent = 'Auto-cleaned formatting fixes (click to expand)';
 
@@ -882,7 +985,19 @@ function renderInvoiceWorkspace() {
       recordDiff('Unit Price', r.unitPrice !== null ? formatCurrency(r.unitPrice) : '', formatCurrency(v.unitPrice));
       recordDiff('Line Total', r.lineTotal !== null ? formatCurrency(r.lineTotal) : '', formatCurrency(v.lineTotal));
 
-      Object.assign(r, v, { status: 'green', reason: '' });
+      Object.assign(r, v, { status: 'green', reason: '', flagDetails: [] });
+      if (state.invoiceBaseRows[r.rowNum - 1]) {
+        state.invoiceBaseRows[r.rowNum - 1] = {
+          ...state.invoiceBaseRows[r.rowNum - 1],
+          vendor: v.vendor,
+          invoice: v.invoice,
+          date: v.date,
+          item: v.item,
+          qty: String(v.qty),
+          unitPrice: v.unitPrice.toFixed(2),
+          lineTotal: v.lineTotal.toFixed(2)
+        };
+      }
       state.editingRowId = null;
       renderInvoiceWorkspace();
       showToast(`Row #${r.rowNum} saved and marked Ready!`);
@@ -1010,18 +1125,375 @@ function refreshEmailDraftFromQueue() {
   dom.emailBodyTextarea.value = draft.body;
 }
 
+function refreshSmsDraftFromQueue() {
+  const sms = buildMissingItemsSms({
+    documents: state.packetDocs,
+    propertyLabel: state.emailMeta.propertyLabel || 'the packet'
+  });
+  dom.smsBodyTextarea.value = sms.text;
+  updateSmsCharCount();
+}
+
+function updateSmsCharCount() {
+  const len = (dom.smsBodyTextarea.value || '').length;
+  const segs = Math.max(1, Math.ceil(len / 160));
+  dom.smsCharCount.textContent = `${len} character${len === 1 ? '' : 's'} • ~${segs} SMS segment${segs === 1 ? '' : 's'} • Never auto-sent`;
+}
+
+function syncFollowUpChannelUi() {
+  const isEmail = state.followUpChannel === 'email';
+  dom.followUpEmailBtn.classList.toggle('active', isEmail);
+  dom.followUpEmailBtn.setAttribute('aria-selected', String(isEmail));
+  dom.followUpSmsBtn.classList.toggle('active', !isEmail);
+  dom.followUpSmsBtn.setAttribute('aria-selected', String(!isEmail));
+  dom.emailComposerPane.style.display = isEmail ? 'block' : 'none';
+  dom.smsComposerPane.style.display = isEmail ? 'none' : 'block';
+}
+
 /* ---------------------------------------------------------------
-   Lightbox
+   Click-to-Jump Full-Page Highlight & Crop Lightbox
 --------------------------------------------------------------- */
-function openLightbox(dataUrl, label) {
-  dom.lightboxTitle.textContent = label || 'Document Preview';
-  dom.lightboxImg.src = dataUrl;
+function collectAllPacketCrops() {
+  const ordered = [
+    ...state.packetDocs.filter((d) => d.status === 'amber'),
+    ...state.packetDocs.filter((d) => d.status === 'red'),
+    ...state.packetDocs.filter((d) => d.status === 'green')
+  ];
+  const items = [];
+  ordered.forEach((doc) => {
+    (doc.previewCrops || []).forEach((crop, idx) => {
+      if (!crop || !crop.dataUrl) return;
+      items.push({
+        docId: doc.id,
+        fileName: doc.fileName,
+        docStatus: doc.status,
+        cropIndex: idx,
+        label: crop.label || doc.fileName,
+        note: crop.note || '',
+        dataUrl: crop.dataUrl,
+        fullPageDataUrl: crop.fullPageDataUrl || '',
+        highlightRect: crop.highlightRect || null
+      });
+    });
+  });
+  return items;
+}
+
+function applyLightboxViewMode(mode) {
+  const current = state.lightboxItems[state.lightboxIndex];
+  const hasFullPage = Boolean(current && current.fullPageDataUrl);
+  const effectiveMode = hasFullPage ? mode : 'crop';
+  state.lightboxViewMode = mode;
+
+  dom.lightboxGrid.classList.remove('view-both', 'view-crop', 'view-page');
+  dom.lightboxGrid.classList.add(`view-${effectiveMode}`);
+
+  dom.lightboxViewBothBtn.classList.toggle('active', effectiveMode === 'both');
+  dom.lightboxViewBothBtn.setAttribute('aria-selected', String(effectiveMode === 'both'));
+  dom.lightboxViewCropBtn.classList.toggle('active', effectiveMode === 'crop');
+  dom.lightboxViewCropBtn.setAttribute('aria-selected', String(effectiveMode === 'crop'));
+  dom.lightboxViewPageBtn.classList.toggle('active', effectiveMode === 'page');
+  dom.lightboxViewPageBtn.setAttribute('aria-selected', String(effectiveMode === 'page'));
+
+  dom.lightboxCropPane.style.display = effectiveMode === 'page' ? 'none' : 'block';
+  dom.lightboxPagePane.style.display = hasFullPage && effectiveMode !== 'crop' ? 'block' : 'none';
+}
+
+function renderActiveLightboxItem() {
+  const item = state.lightboxItems[state.lightboxIndex];
+  if (!item) return;
+
+  dom.lightboxTitle.textContent = `${item.fileName} — ${item.label}`;
+  dom.lightboxImg.src = item.dataUrl;
+  dom.lightboxCropCaption.textContent = item.note || 'Zoomed region preview';
+
+  const hasMulti = state.lightboxItems.length > 1;
+  dom.lightboxCounter.style.display = hasMulti ? 'inline-block' : 'none';
+  dom.lightboxCounter.textContent = `${state.lightboxIndex + 1} / ${state.lightboxItems.length}`;
+  dom.lightboxFooter.style.display = hasMulti ? 'flex' : 'none';
+  dom.lightboxPrevBtn.disabled = state.lightboxIndex <= 0;
+  dom.lightboxNextBtn.disabled = state.lightboxIndex >= state.lightboxItems.length - 1;
+
+  const hasFullPage = Boolean(item.fullPageDataUrl);
+  dom.lightboxToggleBar.style.display = hasFullPage ? 'flex' : 'none';
+
+  if (hasFullPage) {
+    dom.lightboxPageImg.src = item.fullPageDataUrl;
+    const rect = item.highlightRect;
+    if (rect) {
+      const sev = rect.severity || item.docStatus || 'amber';
+      dom.lightboxHighlightRect.className = `highlight-rect ${sev}`;
+      dom.lightboxHighlightRect.style.left = `${rect.leftPct}%`;
+      dom.lightboxHighlightRect.style.top = `${rect.topPct}%`;
+      dom.lightboxHighlightRect.style.width = `${rect.widthPct}%`;
+      dom.lightboxHighlightRect.style.height = `${rect.heightPct}%`;
+      dom.lightboxHighlightRect.style.display = 'block';
+      dom.lightboxHighlightTag.textContent = rect.label || 'Flagged spot';
+    } else {
+      dom.lightboxHighlightRect.style.display = 'none';
+    }
+  } else {
+    dom.lightboxPageImg.src = '';
+    dom.lightboxHighlightRect.style.display = 'none';
+  }
+
+  const defaultMode = hasFullPage
+    ? typeof window !== 'undefined' && window.innerWidth < 720
+      ? 'page'
+      : 'both'
+    : 'crop';
+  applyLightboxViewMode(state.lightboxViewMode || defaultMode);
+}
+
+function openLightbox(dataUrl, label, meta = null) {
+  const all = collectAllPacketCrops();
+  let startIdx = -1;
+  if (meta && meta.docId !== undefined) {
+    startIdx = all.findIndex((it) => it.docId === meta.docId && it.cropIndex === meta.cropIndex);
+  }
+  if (startIdx >= 0) {
+    state.lightboxItems = all;
+    state.lightboxIndex = startIdx;
+  } else {
+    state.lightboxItems = [
+      {
+        fileName: 'Document Preview',
+        docStatus: 'amber',
+        label: label || 'Preview',
+        note: meta?.crop?.note || '',
+        dataUrl,
+        fullPageDataUrl: meta?.crop?.fullPageDataUrl || '',
+        highlightRect: meta?.crop?.highlightRect || null
+      }
+    ];
+    state.lightboxIndex = 0;
+  }
+  const hasFullPage = Boolean(state.lightboxItems[state.lightboxIndex]?.fullPageDataUrl);
+  state.lightboxViewMode = hasFullPage
+    ? typeof window !== 'undefined' && window.innerWidth < 720
+      ? 'page'
+      : 'both'
+    : 'crop';
+  renderActiveLightboxItem();
   dom.lightboxModal.classList.add('open');
 }
 
 function closeLightbox() {
   dom.lightboxModal.classList.remove('open');
   dom.lightboxImg.src = '';
+  dom.lightboxPageImg.src = '';
+}
+
+/* ---------------------------------------------------------------
+   One-Page Cover Sheet Modal (Printable & Copyable)
+--------------------------------------------------------------- */
+function getCurrentCoverSheetData() {
+  return buildCoverSheetData({
+    mode: state.activeMode,
+    datasetTitle: state.datasetTitle,
+    reviewerName: state.coverReviewerName,
+    timestamp: new Date(),
+    packetDocs: state.packetDocs,
+    checklistStatus: state.checklistStatus,
+    invoiceRows: state.invoiceRows,
+    priceJumpThresholdPct: state.prefs.priceJumpThresholdPct
+  });
+}
+
+function renderCoverSheet() {
+  const data = getCurrentCoverSheetData();
+  const root = dom.coverSheetContent;
+  clear(root);
+
+  root.appendChild(
+    el('div', { className: 'cover-sheet-header' }, [
+      el('div', null, [
+        el('h3', { className: 'cover-sheet-title' }, data.title),
+        el('div', { className: 'cover-sheet-meta' }, `${data.modeLabel} • Generated ${data.timestamp}`),
+        data.reviewerName
+          ? el('div', { className: 'cover-sheet-meta' }, `Reviewer: ${data.reviewerName}`)
+          : null
+      ]),
+      el('span', { className: 'badge' }, 'Pre-Flight Cover Sheet')
+    ])
+  );
+
+  root.appendChild(
+    el('div', { className: 'cover-kpi-grid' }, [
+      el('div', { className: 'cover-kpi' }, [
+        el('div', { className: 'cover-kpi-label' }, data.totalLabel),
+        el('div', { className: 'cover-kpi-val' }, String(data.totalCount))
+      ]),
+      el('div', { className: 'cover-kpi green' }, [
+        el('div', { className: 'cover-kpi-label' }, 'Ready (Green)'),
+        el('div', { className: 'cover-kpi-val' }, String(data.counts.green))
+      ]),
+      el('div', { className: 'cover-kpi amber' }, [
+        el('div', { className: 'cover-kpi-label' }, 'Needs Look (Amber)'),
+        el('div', { className: 'cover-kpi-val' }, String(data.counts.amber))
+      ]),
+      el('div', { className: 'cover-kpi red' }, [
+        el('div', { className: 'cover-kpi-label' }, 'Held Back (Red)'),
+        el('div', { className: 'cover-kpi-val' }, String(data.counts.red))
+      ])
+    ])
+  );
+
+  root.appendChild(
+    el('div', { className: 'cover-impact-box' }, [
+      el('div', null, data.impactLine),
+      data.impactSubline
+        ? el('div', { style: 'font-size:0.78rem;font-weight:500;color:#475569;margin-top:2px;' }, data.impactSubline)
+        : null
+    ])
+  );
+
+  if (data.rows && data.rows.length > 0) {
+    const tbl = el('table', { className: 'cover-table' });
+    tbl.appendChild(
+      el('thead', null, [
+        el('tr', null, [
+          el('th', null, state.activeMode === 'packet' ? 'Checklist / Document' : 'Flagged Row'),
+          el('th', null, 'Type'),
+          el('th', null, 'Status'),
+          el('th', null, 'Details / File')
+        ])
+      ])
+    );
+    const tbody = el('tbody');
+    data.rows.forEach((r) => {
+      const badgeCls = r.status === 'green' ? 'green' : r.status === 'amber' ? 'amber' : r.status === 'red' ? 'red' : '';
+      tbody.appendChild(
+        el('tr', null, [
+          el('td', null, r.name),
+          el('td', null, r.required),
+          el('td', null, el('span', { className: `badge ${badgeCls}` }, r.statusLabel)),
+          el('td', null, r.detail || '—')
+        ])
+      );
+    });
+    tbl.appendChild(tbody);
+    root.appendChild(el('div', { className: 'table-scroll' }, [tbl]));
+  } else {
+    root.appendChild(
+      el('p', { style: 'font-size:0.86rem;color:#15803d;font-weight:700;' }, 'All clear — no unresolved Amber or Red items remaining.')
+    );
+  }
+
+  root.appendChild(el('p', { className: 'cover-disclaimer' }, data.disclaimer));
+}
+
+function openCoverSheetModal() {
+  dom.coverReviewerInput.value = state.coverReviewerName;
+  renderCoverSheet();
+  openModal(dom.coverSheetModal);
+}
+
+/* ---------------------------------------------------------------
+   Customize Rules Modal (Settings Only — Zero File Storage)
+--------------------------------------------------------------- */
+function rerunInvoicesWithCurrentThreshold() {
+  if (state.invoiceBaseRows.length === 0) return;
+  const processed = processInvoiceRows(state.invoiceBaseRows, {
+    priceJumpThresholdPct: state.prefs.priceJumpThresholdPct
+  });
+  state.invoiceRows = processed.rows;
+  state.invoiceLogs = processed.logs;
+  state.editingRowId = null;
+  if (state.activeMode === 'invoice') renderWorkspace();
+}
+
+function rerunPacketWithCurrentChecklist() {
+  if (state.packetDocs.length === 0) return;
+  const uploadedOnly = state.packetDocs
+    .filter((d) => !d.isMissingChecklistDoc)
+    .map((d) => ({ ...d }));
+  applyEvaluatedPacketState(uploadedOnly, 'Packet Check');
+  state.emailCustomEdited = false;
+  state.smsCustomEdited = false;
+  if (state.activeMode === 'packet') renderWorkspace();
+}
+
+function renderRulesModal() {
+  const isPacket = state.activeMode === 'packet';
+  dom.rulesModalTitle.textContent = isPacket
+    ? 'Customize Packet Checklist Rules'
+    : 'Customize Invoice Rules';
+  dom.rulesInvoiceSection.style.display = isPacket ? 'none' : 'block';
+  dom.rulesPacketSection.style.display = isPacket ? 'block' : 'none';
+
+  const t = state.prefs.priceJumpThresholdPct;
+  dom.priceJumpRange.value = String(t);
+  dom.priceJumpNumber.value = String(t);
+  dom.priceJumpDisplay.textContent = `> ${t}%`;
+
+  clear(dom.checklistEditorList);
+  state.prefs.packetChecklistItems.forEach((item, idx) => {
+    const enabledCheck = el('input', {
+      type: 'checkbox',
+      checked: item.enabled !== false,
+      'aria-label': `Enable ${item.label}`
+    });
+    enabledCheck.addEventListener('change', () => {
+      state.prefs.packetChecklistItems[idx].enabled = enabledCheck.checked;
+      state.prefs = saveUserPreferences(state.prefs);
+      renderRulesModal();
+      rerunPacketWithCurrentChecklist();
+    });
+
+    const reqToggleBtn = el(
+      'button',
+      {
+        type: 'button',
+        className: `btn btn-sm ${item.required ? 'btn-amber-soft' : 'btn-secondary'}`,
+        onClick: () => {
+          state.prefs.packetChecklistItems[idx].required = !item.required;
+          state.prefs = saveUserPreferences(state.prefs);
+          renderRulesModal();
+          rerunPacketWithCurrentChecklist();
+        }
+      },
+      item.required ? 'Required' : 'Optional'
+    );
+
+    const removeBtn = el(
+      'button',
+      {
+        type: 'button',
+        className: 'btn btn-secondary btn-sm',
+        'aria-label': `Remove ${item.label}`,
+        onClick: () => {
+          state.prefs.packetChecklistItems.splice(idx, 1);
+          state.prefs = saveUserPreferences(state.prefs);
+          renderRulesModal();
+          rerunPacketWithCurrentChecklist();
+          showToast(`Removed "${item.shortLabel}" from checklist.`);
+        }
+      },
+      'Remove'
+    );
+
+    dom.checklistEditorList.appendChild(
+      el('div', { className: `checklist-editor-row${item.enabled === false ? ' disabled' : ''}` }, [
+        el('label', { className: 'checklist-editor-label' }, [
+          enabledCheck,
+          el('span', null, item.label)
+        ]),
+        el('div', { className: 'checklist-editor-controls' }, [reqToggleBtn, removeBtn])
+      ])
+    );
+  });
+}
+
+function applyPriceJumpThreshold(rawVal) {
+  const next = clampPriceJumpThreshold(rawVal);
+  state.prefs.priceJumpThresholdPct = next;
+  state.prefs = saveUserPreferences(state.prefs);
+  dom.priceJumpRange.value = String(next);
+  dom.priceJumpNumber.value = String(next);
+  dom.priceJumpDisplay.textContent = `> ${next}%`;
+  setLandingMode(state.landingMode, false);
+  rerunInvoicesWithCurrentThreshold();
 }
 
 /* ---------------------------------------------------------------
@@ -1035,6 +1507,16 @@ async function handleCopyEmail() {
     ok
       ? 'Missing-Items email draft copied! Paste into your own email app.'
       : 'Could not copy automatically — open Tab 3 to copy manually.'
+  );
+}
+
+async function handleCopySms() {
+  if (!state.smsCustomEdited) refreshSmsDraftFromQueue();
+  const ok = await copyTextToClipboard(dom.smsBodyTextarea.value);
+  showToast(
+    ok
+      ? 'Text message copied! Paste into your messaging app.'
+      : 'Could not copy automatically — select the text in Tab 3 to copy.'
   );
 }
 
@@ -1104,6 +1586,29 @@ dom.switchModeInWorkspaceBtn.addEventListener('click', () => {
 
 dom.copyEmailTopBtn.addEventListener('click', handleCopyEmail);
 dom.copyEmailTabBtn.addEventListener('click', handleCopyEmail);
+dom.impactBannerActionBtn.addEventListener('click', () => {
+  switchTab('third');
+  dom.emailDraftView.scrollIntoView({ behavior: 'smooth', block: 'start' });
+});
+dom.followUpEmailBtn.addEventListener('click', () => {
+  state.followUpChannel = 'email';
+  syncFollowUpChannelUi();
+});
+dom.followUpSmsBtn.addEventListener('click', () => {
+  state.followUpChannel = 'sms';
+  if (!state.smsCustomEdited) refreshSmsDraftFromQueue();
+  syncFollowUpChannelUi();
+});
+dom.copySmsBtn.addEventListener('click', handleCopySms);
+dom.resetSmsDraftBtn.addEventListener('click', () => {
+  state.smsCustomEdited = false;
+  refreshSmsDraftFromQueue();
+  showToast('Quick Text (SMS) refreshed from your current Review Queue.');
+});
+dom.smsBodyTextarea.addEventListener('input', () => {
+  state.smsCustomEdited = true;
+  updateSmsCharCount();
+});
 dom.resetEmailDraftBtn.addEventListener('click', () => {
   state.emailCustomEdited = false;
   refreshEmailDraftFromQueue();
@@ -1116,11 +1621,75 @@ dom.resetEmailDraftBtn.addEventListener('click', () => {
     state.emailMeta.propertyLabel = dom.emailPropertyInput.value;
     state.emailMeta.senderName = dom.emailSenderInput.value;
     if (!state.emailCustomEdited) refreshEmailDraftFromQueue();
+    if (!state.smsCustomEdited) refreshSmsDraftFromQueue();
   });
 });
 
 dom.emailBodyTextarea.addEventListener('input', () => {
   state.emailCustomEdited = true;
+});
+
+// Cover Sheet & Print Summary wiring
+dom.coverSheetBtn.addEventListener('click', openCoverSheetModal);
+dom.coverSheetCloseBtn.addEventListener('click', () => closeModal(dom.coverSheetModal));
+dom.coverSheetModal.addEventListener('click', (e) => {
+  if (e.target === dom.coverSheetModal) closeModal(dom.coverSheetModal);
+});
+dom.coverReviewerInput.addEventListener('input', () => {
+  state.coverReviewerName = dom.coverReviewerInput.value;
+  renderCoverSheet();
+});
+dom.copyCoverTextBtn.addEventListener('click', async () => {
+  const txt = buildCoverSheetText(getCurrentCoverSheetData());
+  const ok = await copyTextToClipboard(txt);
+  showToast(ok ? 'Cover sheet summary copied as plain text!' : 'Could not copy automatically.');
+});
+dom.printCoverBtn.addEventListener('click', () => {
+  renderCoverSheet();
+  window.print();
+});
+
+// Customize Rules modal wiring
+dom.customizeRulesBtn.addEventListener('click', () => {
+  renderRulesModal();
+  openModal(dom.rulesModal);
+});
+dom.rulesCloseBtn.addEventListener('click', () => closeModal(dom.rulesModal));
+dom.rulesDoneBtn.addEventListener('click', () => closeModal(dom.rulesModal));
+dom.rulesModal.addEventListener('click', (e) => {
+  if (e.target === dom.rulesModal) closeModal(dom.rulesModal);
+});
+dom.priceJumpRange.addEventListener('input', () => applyPriceJumpThreshold(dom.priceJumpRange.value));
+dom.priceJumpNumber.addEventListener('change', () => applyPriceJumpThreshold(dom.priceJumpNumber.value));
+dom.addChecklistItemBtn.addEventListener('click', () => {
+  const newItem = createCustomChecklistItem(
+    dom.newChecklistItemInput.value,
+    dom.newChecklistRequiredCheck.checked
+  );
+  if (!newItem) {
+    showToast('Enter a document name first.');
+    return;
+  }
+  state.prefs.packetChecklistItems.push(newItem);
+  state.prefs = saveUserPreferences(state.prefs);
+  dom.newChecklistItemInput.value = '';
+  renderRulesModal();
+  rerunPacketWithCurrentChecklist();
+  showToast(`Added "${newItem.shortLabel}" to checklist.`);
+});
+dom.newChecklistItemInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    dom.addChecklistItemBtn.click();
+  }
+});
+dom.resetRulesBtn.addEventListener('click', () => {
+  state.prefs = resetUserPreferences();
+  renderRulesModal();
+  setLandingMode(state.landingMode, false);
+  if (state.activeMode === 'invoice') rerunInvoicesWithCurrentThreshold();
+  else rerunPacketWithCurrentChecklist();
+  showToast('Rules reset to default settings.');
 });
 
 dom.copyCleanBtn.addEventListener('click', handleCopyCleanTSV);
@@ -1295,17 +1864,48 @@ dom.fileInput.addEventListener('change', (e) => {
   }
 });
 
-// Lightbox closing
+// Lightbox view toggles, navigation & closing
+dom.lightboxViewBothBtn.addEventListener('click', () => applyLightboxViewMode('both'));
+dom.lightboxViewCropBtn.addEventListener('click', () => applyLightboxViewMode('crop'));
+dom.lightboxViewPageBtn.addEventListener('click', () => applyLightboxViewMode('page'));
+dom.lightboxPrevBtn.addEventListener('click', () => {
+  if (state.lightboxIndex > 0) {
+    state.lightboxIndex--;
+    renderActiveLightboxItem();
+  }
+});
+dom.lightboxNextBtn.addEventListener('click', () => {
+  if (state.lightboxIndex < state.lightboxItems.length - 1) {
+    state.lightboxIndex++;
+    renderActiveLightboxItem();
+  }
+});
 dom.lightboxCloseBtn.addEventListener('click', closeLightbox);
 dom.lightboxModal.addEventListener('click', (e) => {
   if (e.target === dom.lightboxModal) closeLightbox();
 });
 document.addEventListener('keydown', (e) => {
+  if (dom.lightboxModal.classList.contains('open')) {
+    if (e.key === 'ArrowLeft' && state.lightboxIndex > 0) {
+      state.lightboxIndex--;
+      renderActiveLightboxItem();
+      return;
+    }
+    if (e.key === 'ArrowRight' && state.lightboxIndex < state.lightboxItems.length - 1) {
+      state.lightboxIndex++;
+      renderActiveLightboxItem();
+      return;
+    }
+  }
   if (e.key !== 'Escape') return;
   if (dom.termsModal.classList.contains('open')) {
     closeModal(dom.termsModal);
   } else if (dom.privacyModal.classList.contains('open')) {
     closeModal(dom.privacyModal);
+  } else if (dom.coverSheetModal.classList.contains('open')) {
+    closeModal(dom.coverSheetModal);
+  } else if (dom.rulesModal.classList.contains('open')) {
+    closeModal(dom.rulesModal);
   } else if (dom.clickwrapGateModal.classList.contains('open')) {
     cancelClickwrapGate(false);
   } else if (dom.lightboxModal.classList.contains('open')) {

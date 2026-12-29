@@ -205,12 +205,242 @@ export function buildSyntheticCrop(kind) {
 }
 
 /**
+ * Generates a realistic portrait full-page synthetic PDF preview alongside normalized
+ * highlightRect percentages so the Click-to-Jump Full-Page Highlight Modal works
+ * seamlessly on the 1-click fictional demo with zero external assets.
+ */
+export function buildSyntheticFullPage(kind) {
+  if (typeof document === 'undefined') return { dataUrl: '', highlightRect: null };
+  const W = 510;
+  const H = 660;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return { dataUrl: '', highlightRect: null };
+
+  // Clean paper background
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, W, H);
+  ctx.strokeStyle = '#cbd5e1';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(1, 1, W - 2, H - 2);
+
+  // Header band
+  ctx.fillStyle = '#f1f5f9';
+  ctx.fillRect(28, 26, W - 56, 36);
+  ctx.fillStyle = '#334155';
+  ctx.font = '700 12px -apple-system, BlinkMacSystemFont, sans-serif';
+
+  const drawTextLines = (startY, count, seed = 0) => {
+    ctx.fillStyle = '#cbd5e1';
+    for (let i = 0; i < count; i++) {
+      const y = startY + i * 16;
+      const lineW = i === count - 1 ? 240 : 410 - ((i * 27 + seed) % 65);
+      ctx.fillRect(36, y, Math.min(W - 72, lineW), 6);
+    }
+  };
+
+  let highlightRect = null;
+
+  if (kind === 'blank-initials-p2') {
+    ctx.fillText('SAMPLE FORM 20-19 (FICTIONAL DEMO)  •  PAGE 2 OF 9', 40, 48);
+
+    ctx.fillStyle = '#0f172a';
+    ctx.font = '700 13px Georgia, serif';
+    ctx.fillText('Section 3. Fictional Property Summary (Demo Only)', 36, 94);
+    drawTextLines(112, 7, 1);
+
+    ctx.fillStyle = '#0f172a';
+    ctx.font = '700 13px Georgia, serif';
+    ctx.fillText('Section 4. Fictional Financing Note (Demo Only)', 36, 250);
+    drawTextLines(268, 8, 3);
+
+    ctx.fillStyle = '#0f172a';
+    ctx.font = '700 13px Georgia, serif';
+    ctx.fillText('Section 5. Fictional Timeline Terms (Demo Only)', 36, 422);
+    drawTextLines(440, 5, 2);
+
+    // Bottom initials footer area
+    ctx.strokeStyle = '#94a3b8';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(32, 558);
+    ctx.lineTo(W - 32, 558);
+    ctx.stroke();
+
+    const bx = 34;
+    const by = 574;
+    const bw = 160;
+    const bh = 54;
+
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillRect(bx, by, bw, bh);
+    ctx.strokeStyle = '#94a3b8';
+    ctx.lineWidth = 1.2;
+    ctx.strokeRect(bx, by, bw, bh);
+    ctx.fillStyle = '#475569';
+    ctx.font = '700 9px -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.fillText('INITIALED BY BUYER', bx + 10, by + 15);
+    ctx.beginPath();
+    ctx.moveTo(bx + 10, by + 39);
+    ctx.lineTo(bx + 90, by + 39);
+    ctx.stroke();
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = 'italic 9px -apple-system, sans-serif';
+    ctx.fillText('(empty)', bx + 98, by + 39);
+
+    // Seller initials box with ink
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillRect(212, by, 150, bh);
+    ctx.strokeStyle = '#94a3b8';
+    ctx.strokeRect(212, by, 150, bh);
+    ctx.fillStyle = '#475569';
+    ctx.font = '700 9px -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.fillText('INITIALED BY SELLER', 222, by + 15);
+    ctx.strokeStyle = '#1e3a8a';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(226, by + 37);
+    ctx.lineTo(232, by + 23);
+    ctx.lineTo(238, by + 35);
+    ctx.lineTo(244, by + 23);
+    ctx.lineTo(248, by + 37);
+    ctx.stroke();
+
+    ctx.fillStyle = '#64748b';
+    ctx.font = '600 10px ui-monospace, monospace';
+    ctx.fillText('Page 2 / 9', 410, by + 32);
+
+    highlightRect = {
+      leftPct: Number(((bx / W) * 100).toFixed(2)),
+      topPct: Number(((by / H) * 100).toFixed(2)),
+      widthPct: Number(((bw / W) * 100).toFixed(2)),
+      heightPct: Number(((bh / H) * 100).toFixed(2)),
+      severity: 'amber',
+      label: 'Buyer Initials (looks empty)'
+    };
+  } else if (kind === 'unsigned-seller-61-0') {
+    ctx.fillText("SAMPLE FORM 61-0  •  SELLER'S WATER RIGHTS DISCLOSURE", 40, 48);
+
+    ctx.fillStyle = '#0f172a';
+    ctx.font = '700 14px Georgia, serif';
+    ctx.fillText("Fictional Seller's Water Rights Disclosure (Demo Only)", 36, 98);
+    drawTextLines(120, 9, 4);
+
+    ctx.fillStyle = '#0f172a';
+    ctx.font = '700 12px Georgia, serif';
+    ctx.fillText('Checkbox Acknowledgements (Sample):', 36, 290);
+    ctx.fillStyle = '#475569';
+    ctx.font = '11px -apple-system, sans-serif';
+    ctx.fillText('[X] Groundwater status reviewed (fictional placeholder)', 44, 316);
+    ctx.fillText('[X] Surface water status reviewed (fictional placeholder)', 44, 338);
+    drawTextLines(362, 5, 2);
+
+    const sx = 34;
+    const sy = 486;
+    const sw = 282;
+    const sh = 68;
+
+    ctx.fillStyle = '#fff5f5';
+    ctx.fillRect(sx, sy, sw, sh);
+    ctx.strokeStyle = '#dc2626';
+    ctx.lineWidth = 1.6;
+    ctx.strokeRect(sx, sy, sw, sh);
+    ctx.fillStyle = '#991b1b';
+    ctx.font = '700 10px -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.fillText('SELLER SIGNATURE (UNSIGNED WIDGET)', sx + 12, sy + 18);
+    ctx.strokeStyle = '#ef4444';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(sx + 12, sy + 49);
+    ctx.lineTo(sx + sw - 16, sy + 49);
+    ctx.stroke();
+
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillRect(334, sy, 142, sh);
+    ctx.strokeStyle = '#fca5a5';
+    ctx.strokeRect(334, sy, 142, sh);
+    ctx.fillStyle = '#991b1b';
+    ctx.font = '700 10px -apple-system, sans-serif';
+    ctx.fillText('DATE SIGNED', 346, sy + 18);
+    ctx.font = '11px ui-monospace, monospace';
+    ctx.fillText('__ / __ / ____', 346, sy + 47);
+
+    highlightRect = {
+      leftPct: Number(((sx / W) * 100).toFixed(2)),
+      topPct: Number(((sy / H) * 100).toFixed(2)),
+      widthPct: Number(((sw / W) * 100).toFixed(2)),
+      heightPct: Number(((sh / H) * 100).toFixed(2)),
+      severity: 'red',
+      label: 'Unsigned Seller Signature'
+    };
+  } else if (kind === 'signed-amendment') {
+    ctx.fillText('SAMPLE AMENDMENT  •  PAGE 1 OF 1  •  VERIFIED', 40, 48);
+    ctx.fillStyle = '#0f172a';
+    ctx.font = '700 14px Georgia, serif';
+    ctx.fillText('Fictional Option Period Extension Amendment', 36, 98);
+    drawTextLines(120, 10, 1);
+
+    const sx = 34;
+    const sy = 440;
+    const sw = 442;
+    const sh = 78;
+
+    ctx.fillStyle = '#f0fdf4';
+    ctx.fillRect(sx, sy, 212, sh);
+    ctx.strokeStyle = '#16a34a';
+    ctx.lineWidth = 1.4;
+    ctx.strokeRect(sx, sy, 212, sh);
+    ctx.fillStyle = '#166534';
+    ctx.font = '700 10px -apple-system, sans-serif';
+    ctx.fillText('BUYER SIGNATURE • SIGNED', sx + 10, sy + 18);
+    ctx.strokeStyle = '#1e3a8a';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(sx + 16, sy + 52);
+    ctx.bezierCurveTo(sx + 40, sy + 28, sx + 60, sy + 64, sx + 96, sy + 42);
+    ctx.stroke();
+
+    ctx.fillStyle = '#f0fdf4';
+    ctx.fillRect(sx + 230, sy, 212, sh);
+    ctx.strokeStyle = '#16a34a';
+    ctx.strokeRect(sx + 230, sy, 212, sh);
+    ctx.fillStyle = '#166534';
+    ctx.fillText('SELLER SIGNATURE • SIGNED', sx + 240, sy + 18);
+    ctx.strokeStyle = '#1e3a8a';
+    ctx.beginPath();
+    ctx.moveTo(sx + 246, sy + 50);
+    ctx.bezierCurveTo(sx + 272, sy + 32, sx + 292, sy + 62, sx + 328, sy + 44);
+    ctx.stroke();
+
+    highlightRect = {
+      leftPct: Number(((sx / W) * 100).toFixed(2)),
+      topPct: Number(((sy / H) * 100).toFixed(2)),
+      widthPct: Number(((sw / W) * 100).toFixed(2)),
+      heightPct: Number(((sh / H) * 100).toFixed(2)),
+      severity: 'green',
+      label: 'Both signatures verified'
+    };
+  }
+
+  return {
+    dataUrl: canvas.toDataURL('image/png'),
+    highlightRect
+  };
+}
+
+/**
  * Returns normalized DocumentCheckResult[] for the 1-click sample packet.
  */
 export function buildSamplePacketDocuments() {
   const amendmentCrop = buildSyntheticCrop('signed-amendment');
   const initialsCrop = buildSyntheticCrop('blank-initials-p2');
   const unsignedCrop = buildSyntheticCrop('unsigned-seller-61-0');
+
+  const amendmentFull = buildSyntheticFullPage('signed-amendment');
+  const initialsFull = buildSyntheticFullPage('blank-initials-p2');
+  const unsignedFull = buildSyntheticFullPage('unsigned-seller-61-0');
 
   return [
     {
@@ -243,6 +473,8 @@ export function buildSamplePacketDocuments() {
               label: 'Buyer & Seller Signatures (Page 1)',
               page: 1,
               dataUrl: amendmentCrop,
+              fullPageDataUrl: amendmentFull.dataUrl,
+              highlightRect: amendmentFull.highlightRect,
               inkDensity: 0.046,
               note: 'Both signature boxes show clear ink marks.'
             }
@@ -289,6 +521,8 @@ export function buildSamplePacketDocuments() {
               label: 'Page 2 — Buyer Initials Box',
               page: 2,
               dataUrl: initialsCrop,
+              fullPageDataUrl: initialsFull.dataUrl,
+              highlightRect: initialsFull.highlightRect,
               inkDensity: 0.002,
               note: 'Almost no ink detected inside Buyer Initials box.'
             }
@@ -328,6 +562,8 @@ export function buildSamplePacketDocuments() {
               label: 'Page 1 — Seller Signature Block',
               page: 1,
               dataUrl: unsignedCrop,
+              fullPageDataUrl: unsignedFull.dataUrl,
+              highlightRect: unsignedFull.highlightRect,
               inkDensity: 0,
               note: 'Unsigned fillable Seller Signature field.'
             }

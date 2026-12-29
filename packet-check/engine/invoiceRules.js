@@ -269,16 +269,23 @@ export function processInvoiceRows(rawRows, options = {}) {
     }
 
     const amberReasons = [];
+    const flagDetails = [];
 
     // Duplicate invoice check (vendor + invoice #)
     const dupKey = `${r.vendor.toLowerCase()}|${r.invoice.toLowerCase()}`;
     if (seenInvoices.has(dupKey)) {
-      amberReasons.push(`Possible Duplicate of Row #${seenInvoices.get(dupKey)} (${r.invoice})`);
+      const firstRowNum = seenInvoices.get(dupKey);
+      amberReasons.push(`Possible Duplicate of Row #${firstRowNum} (${r.invoice})`);
+      flagDetails.push({
+        type: 'duplicate',
+        amount: r.lineTotal !== null && r.lineTotal > 0 ? Math.round(r.lineTotal * 100) / 100 : 0,
+        refRow: firstRowNum
+      });
     } else {
       seenInvoices.set(dupKey, r.rowNum);
     }
 
-    // >15% price-jump check vs. item median
+    // Price-jump check vs. item median (default >15%, user-configurable)
     const itemKey = r.item.toLowerCase();
     const prices = itemPrices.get(itemKey);
     if (prices && prices.length >= 2 && r.unitPrice !== null) {
@@ -286,7 +293,15 @@ export function processInvoiceRows(rawRows, options = {}) {
       const ratioLimit = 1 + thresholdPct / 100;
       if (med && med > 0 && r.unitPrice > med * ratioLimit + 1e-9) {
         const pct = Math.round(((r.unitPrice - med) / med) * 100);
+        const qtyForDelta = r.qty !== null && r.qty > 0 ? r.qty : 1;
+        const deltaAmount = Math.round((r.unitPrice - med) * qtyForDelta * 100) / 100;
         amberReasons.push(`Price Jump (+${pct}% vs median ${formatCurrency(med)})`);
+        flagDetails.push({
+          type: 'price-jump',
+          pct,
+          median: med,
+          amount: deltaAmount > 0 ? deltaAmount : 0
+        });
       }
     }
 
@@ -294,11 +309,20 @@ export function processInvoiceRows(rawRows, options = {}) {
     if (r.qty !== null && r.unitPrice !== null && r.lineTotal !== null) {
       const expected = Math.round(r.qty * r.unitPrice * 100) / 100;
       if (Math.abs(expected - r.lineTotal) > tolerance) {
+        const diffAmount = Math.round(Math.abs(r.lineTotal - expected) * 100) / 100;
         amberReasons.push(
           `Math Mismatch (${r.qty} × ${formatCurrency(r.unitPrice)} = ${formatCurrency(expected)}, billed ${formatCurrency(r.lineTotal)})`
         );
+        flagDetails.push({
+          type: 'math-mismatch',
+          expected,
+          billed: r.lineTotal,
+          amount: diffAmount
+        });
       }
     }
+
+    r.flagDetails = flagDetails;
 
     if (amberReasons.length > 0) {
       r.status = 'amber';
@@ -318,6 +342,98 @@ export function processInvoiceRows(rawRows, options = {}) {
   };
 
   return { rows: processed, logs, summary };
+}
+
+function roundMoney(num) {
+  return Math.round((Number(num) || 0) * 100) / 100;
+}
+
+/**
+ * Computes the live "Money Flagged Before Payment" impact breakdown from
+ * currently unresolved Amber/Red invoice rows.
+ * Never converts unreadable Red totals like "TBD" into $0.00.
+ */
+export function computeInvoiceImpact(rows = []) {
+  let duplicateCount = 0;
+  let duplicateAmount = 0;
+  let mathMismatchCount = 0;
+  let mathMismatchAmount = 0;
+  let priceJumpCount = 0;
+  let priceJumpAmount = 0;
+  let amberCount = 0;
+  let redCount = 0;
+
+  rows.forEach((r) => {
+    if (r.status === 'red') {
+      redCount++;
+      return;
+    }
+    if (r.status !== 'amber') return;
+    amberCount++;
+
+    const details = Array.isArray(r.flagDetails) ? r.flagDetails : [];
+    details.forEach((d) => {
+      if (d.type === 'duplicate') {
+        duplicateCount++;
+        duplicateAmount += Number(d.amount) || 0;
+      } else if (d.type === 'math-mismatch') {
+        mathMismatchCount++;
+        mathMismatchAmount += Number(d.amount) || 0;
+      } else if (d.type === 'price-jump') {
+        priceJumpCount++;
+        priceJumpAmount += Number(d.amount) || 0;
+      }
+    });
+  });
+
+  duplicateAmount = roundMoney(duplicateAmount);
+  mathMismatchAmount = roundMoney(mathMismatchAmount);
+  priceJumpAmount = roundMoney(priceJumpAmount);
+  const totalFlaggedAmount = roundMoney(duplicateAmount + mathMismatchAmount + priceJumpAmount);
+
+  const parts = [];
+  if (duplicateCount > 0) {
+    parts.push(`${duplicateCount} potential duplicate${duplicateCount === 1 ? '' : 's'} (${formatCurrency(duplicateAmount)})`);
+  }
+  if (mathMismatchCount > 0) {
+    parts.push(`${formatCurrency(mathMismatchAmount)} math mismatch`);
+  }
+  if (priceJumpCount > 0) {
+    parts.push(`${formatCurrency(priceJumpAmount)} price jump`);
+  }
+
+  let headline = '';
+  if (amberCount === 0 && redCount === 0) {
+    headline = 'All clear — no flagged duplicates, math mismatches, or price jumps remaining.';
+  } else if (parts.length > 0) {
+    headline = `${parts.join(' + ')} caught — ${formatCurrency(totalFlaggedAmount)} flagged before payment`;
+  } else if (amberCount > 0) {
+    headline = `${amberCount} Amber row${amberCount === 1 ? '' : 's'} flagged for review before payment`;
+  } else {
+    headline = `${redCount} row${redCount === 1 ? '' : 's'} held back safely (missing or unreadable info)`;
+  }
+
+  const subline =
+    redCount > 0 && parts.length > 0
+      ? `Plus ${redCount} row${redCount === 1 ? '' : 's'} held back safely (missing identifiers or unreadable totals like "TBD").`
+      : amberCount === 0 && redCount === 0
+      ? 'Every row in the active dataset has been reviewed.'
+      : 'Updates live as you approve, edit, skip, or hold back rows.';
+
+  return {
+    amberCount,
+    redCount,
+    duplicateCount,
+    duplicateAmount,
+    mathMismatchCount,
+    mathMismatchAmount,
+    priceJumpCount,
+    priceJumpAmount,
+    totalFlaggedAmount,
+    allClear: amberCount === 0 && redCount === 0,
+    headline,
+    subline
+  };
 }
 
 /**

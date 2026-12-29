@@ -104,3 +104,50 @@ export function buildMissingItemsEmail({
     body: lines.join('\n')
   };
 }
+
+/**
+ * Builds a short, plain-English 2–4 sentence SMS follow-up draft listing ONLY
+ * currently unresolved Amber/Red items. NEVER auto-sends anything.
+ */
+export function buildMissingItemsSms({
+  documents = [],
+  propertyLabel = 'the property packet'
+} = {}) {
+  const items = [];
+
+  documents.forEach((doc) => {
+    if (doc.status === 'green' || doc.status === 'skipped' || doc.sensitiveBlocked || doc.fileError) return;
+
+    const firstFlag = doc.flags && doc.flags[0];
+    const flagTitle = firstFlag ? firstFlag.title : doc.summary || 'needs review';
+
+    if (doc.isMissingChecklistDoc) {
+      items.push(`missing ${doc.checklistLabel || doc.detectedDocLabel}`);
+    } else if (doc.humanDecision === 'needs-signature') {
+      items.push(`signature/initials needed on ${doc.fileName} (${flagTitle})`);
+    } else if (doc.status === 'amber') {
+      items.push(`please check ${doc.fileName} (${flagTitle})`);
+    } else if (doc.status === 'red') {
+      items.push(`${doc.fileName} (${flagTitle})`);
+    }
+  });
+
+  if (items.length === 0) {
+    return {
+      itemCount: 0,
+      text: `Good news — the pre-flight check on ${propertyLabel} looks complete with no missing docs or blank signature spots flagged. Just do one quick final glance before submitting. Thanks!`
+    };
+  }
+
+  const listText =
+    items.length === 1
+      ? items[0]
+      : items.length === 2
+      ? `${items[0]} and ${items[1]}`
+      : `${items.slice(0, -1).join(', ')}, and ${items[items.length - 1]}`;
+
+  return {
+    itemCount: items.length,
+    text: `Quick update on ${propertyLabel} — I spotted ${items.length} item${items.length === 1 ? '' : 's'} to wrap up before we submit: ${listText}. Please send the updated copy or let me know once signed. Thanks!`
+  };
+}

@@ -167,7 +167,7 @@ export function buildPacketDocCard(doc, bucketType, handlers) {
   // Clickable thumbnail crop previews (for flattened PDFs, scans, images, & sample crops)
   if (doc.previewCrops && doc.previewCrops.length > 0) {
     const grid = el('div', { className: 'crop-grid' });
-    doc.previewCrops.forEach((crop) => {
+    doc.previewCrops.forEach((crop, cropIdx) => {
       if (!crop.dataUrl) return;
       grid.appendChild(
         el('figure', { className: 'crop-figure' }, [
@@ -176,14 +176,14 @@ export function buildPacketDocCard(doc, bucketType, handlers) {
             {
               type: 'button',
               className: 'crop-button',
-              'aria-label': `Zoom preview: ${crop.label}`,
-              onClick: () => handlers.onZoomCrop(crop.dataUrl, crop.label)
+              'aria-label': `Zoom preview and locate on page: ${crop.label}`,
+              onClick: () => handlers.onZoomCrop(crop.dataUrl, crop.label, { docId: doc.id, cropIndex: cropIdx, crop })
             },
             [el('img', { className: 'crop-img', src: crop.dataUrl, alt: crop.label })]
           ),
           el('figcaption', { className: 'crop-caption' }, [
             el('strong', null, crop.label),
-            el('span', null, crop.note || 'Click image to enlarge')
+            el('span', null, crop.fullPageDataUrl ? `${crop.note || 'Click to view'} • Click for full page` : crop.note || 'Click image to enlarge')
           ])
         ])
       );
