@@ -18,7 +18,8 @@ export function matchChecklistItem(doc, checklist = TEXAS_PACKET_CHECKLIST) {
 
   const haystack = `${doc.fileName || ''} ${doc.detectedDocLabel || ''} ${doc.rawSnippet || ''}`.toLowerCase();
   for (const item of checklist.items) {
-    if (item.keywords.some((kw) => haystack.includes(kw.toLowerCase()))) {
+    const kws = Array.isArray(item.keywords) ? item.keywords : [];
+    if (kws.some((kw) => haystack.includes(String(kw).toLowerCase()))) {
       return item;
     }
   }
@@ -66,8 +67,8 @@ export function evaluatePacket(documents, checklist = TEXAS_PACKET_CHECKLIST) {
       pageCount: doc.pageCount || 1,
       extractionSource: doc.extractionSource || 'deterministic',
       status,
-      initialStatus: status,
-      humanDecision: null, // 'verified' | 'needs-signature' | 'request-doc' | 'held-back' | 'not-needed' | null
+      initialStatus: doc.initialStatus || status,
+      humanDecision: doc.humanDecision || null, // 'verified' | 'needs-signature' | 'request-doc' | 'held-back' | 'not-needed' | null
       summary: doc.summary || buildDefaultSummary(status, doc.flags || []),
       flags: (doc.flags || []).map((f, fIdx) => ({
         ...f,
@@ -139,7 +140,7 @@ export function evaluatePacket(documents, checklist = TEXAS_PACKET_CHECKLIST) {
               location: 'Packet Checklist',
               actionHint: 'Upload or request a copy of this document.',
               cropDataUrl: '',
-              technicalDetails: `Checklist rule "${item.id}" checked ${usableDocs.length} usable file(s) for keywords: ${item.keywords.join(', ')}.`
+              technicalDetails: `Checklist rule "${item.id}" checked ${usableDocs.length} usable file(s) for keywords: ${(Array.isArray(item.keywords) ? item.keywords : []).join(', ')}.`
             }
           ],
           autoFixes: [],
@@ -236,5 +237,44 @@ export function getPacketReadinessLine(documents) {
     allClear: false,
     pct,
     text: `${remaining} item${remaining === 1 ? '' : 's'} still need${remaining === 1 ? 's' : ''} a human look (${amber} Amber, ${red} Red).`
+  };
+}
+
+/**
+ * Computes the live "Time Saved Estimate" impact summary for Packet mode.
+ * Uses a transparent ~4 min per unresolved flagged/missing item estimate.
+ */
+export function computePacketImpact(documents = [], minutesPerItem = 4) {
+  const unresolved = documents.filter(
+    (d) => (d.status === 'amber' || d.status === 'red') && !d.sensitiveBlocked && !d.fileError
+  );
+  const missingCount = unresolved.filter((d) => d.isMissingChecklistDoc).length;
+  const flaggedCount = unresolved.length - missingCount;
+  const totalItems = unresolved.length;
+  const estimatedMinutes = totalItems * minutesPerItem;
+
+  const breakdown = [];
+  if (missingCount > 0) {
+    breakdown.push(`${missingCount} missing doc${missingCount === 1 ? '' : 's'}`);
+  }
+  if (flaggedCount > 0) {
+    breakdown.push(`${flaggedCount} flagged spot${flaggedCount === 1 ? '' : 's'}`);
+  }
+
+  return {
+    totalItems,
+    missingCount,
+    flaggedCount,
+    minutesPerItem,
+    estimatedMinutes,
+    allClear: totalItems === 0,
+    headline:
+      totalItems === 0
+        ? 'All clear — packet items reviewed and ready for final brokerage check.'
+        : `${totalItems} missing or flagged item${totalItems === 1 ? '' : 's'} caught before brokerage submission (~${estimatedMinutes} min saved)`,
+    subline:
+      totalItems === 0
+        ? 'No unresolved Amber or Red items remain in the active queue.'
+        : `${breakdown.join(' • ')} • Estimate: ~${minutesPerItem} min saved per caught item (avoids back-and-forth emails).`
   };
 }

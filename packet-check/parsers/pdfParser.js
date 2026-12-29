@@ -263,12 +263,22 @@ export async function parsePdfFile(file, options = {}) {
 
       if (isSparsePage && ocrPageBuffers.length < 3) {
         const previewDataUrl = createScaledPreview(canvas, 560);
+        const fullPageUrl = createScaledPreview(canvas, 920);
         ocrPageBuffers.push({ page: p, dataUrl: canvas.toDataURL('image/png') });
         if (previewCrops.length < 3) {
           previewCrops.push({
             label: `Page ${p} — Scanned / Image Preview`,
             page: p,
             dataUrl: previewDataUrl,
+            fullPageDataUrl: fullPageUrl,
+            highlightRect: {
+              leftPct: 2,
+              topPct: 2,
+              widthPct: 96,
+              heightPct: 96,
+              severity: 'amber',
+              label: `Scanned page ${p}`
+            },
             inkDensity: null,
             note: 'No readable text layer found on this page.'
           });
@@ -278,6 +288,7 @@ export async function parsePdfFile(file, options = {}) {
 
       // Check anchor boxes on flattened PDF (limit to 3 crops per PDF to stay fast & calm)
       if (!acroInfo.hasAcroForm && previewCrops.length < 3) {
+        let cachedFullPageUrl = '';
         for (const item of items) {
           if (previewCrops.length >= 3) break;
           if (!matchesAnchor(item.str)) continue;
@@ -306,11 +317,23 @@ export async function parsePdfFile(file, options = {}) {
             const cCtx = cropCanvas.getContext('2d');
             cCtx.putImageData(imgData, 0, 0);
             const cropUrl = cropCanvas.toDataURL('image/png');
+            if (!cachedFullPageUrl) {
+              cachedFullPageUrl = createScaledPreview(canvas, 920);
+            }
 
             previewCrops.push({
               label: `Page ${p} — "${String(item.str).trim().slice(0, 28)}"`,
               page: p,
               dataUrl: cropUrl,
+              fullPageDataUrl: cachedFullPageUrl,
+              highlightRect: {
+                leftPct: Number(((cropX / canvas.width) * 100).toFixed(2)),
+                topPct: Number(((cropY / canvas.height) * 100).toFixed(2)),
+                widthPct: Number(((cropW / canvas.width) * 100).toFixed(2)),
+                heightPct: Number(((cropH / canvas.height) * 100).toFixed(2)),
+                severity: 'amber',
+                label: 'Low-ink spot'
+              },
               inkDensity: Number(density.toFixed(4)),
               note: `Ink density ${(density * 100).toFixed(1)}% — please confirm visually.`
             });

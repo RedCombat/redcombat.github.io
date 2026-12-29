@@ -153,6 +153,7 @@
             <span id="activeModeSummary" class="active-mode-summary">Ready</span>
           </div>
           <div class="active-mode-actions">
+            <button id="customizeRulesBtn" type="button" class="btn btn-secondary btn-sm">Customize Rules</button>
             <button id="addFilesTopBtn" type="button" class="btn btn-primary btn-sm">+ Add More Files</button>
             <button id="switchModeStartOverBtn" type="button" class="btn btn-secondary btn-sm">Switch Mode / Start Over</button>
           </div>
@@ -165,12 +166,13 @@
           </div>
           <div id="workspaceActions" class="workspace-actions">
             <!-- Packet mode buttons -->
-            <button id="copyEmailTopBtn" type="button" class="btn btn-primary btn-sm">Copy Missing-Items Email Draft</button>
+            <button id="copyEmailTopBtn" type="button" class="btn btn-primary btn-sm">Copy Missing-Items Email</button>
             <!-- Invoice mode buttons -->
             <button id="copyCleanBtn" type="button" class="btn btn-primary btn-sm" style="display:none;">Copy Clean Table (TSV)</button>
             <button id="downloadCsvBtn" type="button" class="btn btn-secondary btn-sm" style="display:none;">Download CSV</button>
             <button id="downloadXlsxBtn" type="button" class="btn btn-secondary btn-sm" style="display:none;">Export Excel (.xlsx)</button>
             <!-- Shared buttons -->
+            <button id="coverSheetBtn" type="button" class="btn btn-secondary btn-sm">Cover Sheet / Print Summary</button>
             <button id="switchModeInWorkspaceBtn" type="button" class="btn btn-secondary btn-sm">Switch to Invoices</button>
             <button id="startOverBtn" type="button" class="btn btn-secondary btn-sm">Start Over</button>
           </div>
@@ -178,6 +180,22 @@
 
         <!-- Workspace inline notices (e.g., .doc banner or OCR status) -->
         <div id="workspaceNotice" class="notice-box" style="max-width:100%;margin-bottom:14px;" role="alert"></div>
+
+        <!-- Money Saved / Time Saved Impact Banner (Updates Live) -->
+        <div id="impactBanner" class="impact-banner" role="status" aria-live="polite">
+          <div class="impact-banner-main">
+            <span class="impact-banner-icon" aria-hidden="true">!</span>
+            <div>
+              <div id="impactBannerTitle" class="impact-banner-title">Calculating impact summary...</div>
+              <div id="impactBannerSub" class="impact-banner-sub"></div>
+            </div>
+          </div>
+          <div class="impact-banner-actions">
+            <button id="impactBannerActionBtn" type="button" class="btn btn-secondary btn-sm" style="display:none;">
+              Email / SMS Follow-Up
+            </button>
+          </div>
+        </div>
 
         <!-- 4 Clickable Summary Counter Cards -->
         <div class="stats-grid">
@@ -339,37 +357,58 @@
           </div>
         </div>
 
-        <!-- Tab 3: Missing-Items Email (Packet) / Change Log (Invoices) -->
+        <!-- Tab 3: Missing-Items Follow-Up (Email + Quick Text SMS) / Change Log (Invoices) -->
         <div id="tab-third" class="tab-panel">
           <div id="emailDraftView" class="email-card">
-            <p class="email-note">
-              This draft updates automatically as you mark items Verified, Needs Client Signature, or Held Back. Copy it into your own email app—this tool <strong>never sends anything automatically</strong>.
-            </p>
-            <div class="email-controls">
-              <div class="email-field">
-                <label for="emailRecipientInput">Recipient Name</label>
-                <input id="emailRecipientInput" type="text" value="Jordan &amp; Taylor" placeholder="Client or Agent name" />
+            <div class="followup-top-row">
+              <div class="segmented-toggle" role="tablist" aria-label="Follow-up message format">
+                <button id="followUpEmailBtn" type="button" class="seg-btn active" role="tab" aria-selected="true">Email Draft</button>
+                <button id="followUpSmsBtn" type="button" class="seg-btn" role="tab" aria-selected="false">Quick Text (SMS)</button>
               </div>
-              <div class="email-field">
-                <label for="emailPropertyInput">Property / Packet Label</label>
-                <input id="emailPropertyInput" type="text" value="412 Cedar Ridge Ln" placeholder="Address or deal label" />
+              <p class="email-note" style="margin:0;">
+                Updates automatically from your Review Queue. Copy into your own app&mdash;this tool <strong>never sends anything automatically</strong>.
+              </p>
+            </div>
+
+            <div id="emailComposerPane">
+              <div class="email-controls">
+                <div class="email-field">
+                  <label for="emailRecipientInput">Recipient Name</label>
+                  <input id="emailRecipientInput" type="text" value="Jordan &amp; Taylor" placeholder="Client or Agent name" />
+                </div>
+                <div class="email-field">
+                  <label for="emailPropertyInput">Property / Packet Label</label>
+                  <input id="emailPropertyInput" type="text" value="412 Cedar Ridge Ln" placeholder="Address or deal label" />
+                </div>
+                <div class="email-field">
+                  <label for="emailSenderInput">Sign-off Name</label>
+                  <input id="emailSenderInput" type="text" value="Your Transaction Coordinator" placeholder="Your name" />
+                </div>
               </div>
-              <div class="email-field">
-                <label for="emailSenderInput">Sign-off Name</label>
-                <input id="emailSenderInput" type="text" value="Your Transaction Coordinator" placeholder="Your name" />
+              <div class="email-field" style="margin-bottom:12px;">
+                <label for="emailSubjectInput">Subject Line</label>
+                <input id="emailSubjectInput" type="text" readonly />
+              </div>
+              <div class="email-field" style="margin-bottom:14px;">
+                <label for="emailBodyTextarea">Email Body (safe to edit before copying)</label>
+                <textarea id="emailBodyTextarea"></textarea>
+              </div>
+              <div class="card-actions">
+                <button id="copyEmailTabBtn" type="button" class="btn btn-primary">Copy Email Draft</button>
+                <button id="resetEmailDraftBtn" type="button" class="btn btn-secondary">Refresh From Current Queue</button>
               </div>
             </div>
-            <div class="email-field" style="margin-bottom:12px;">
-              <label for="emailSubjectInput">Subject Line</label>
-              <input id="emailSubjectInput" type="text" readonly />
-            </div>
-            <div class="email-field" style="margin-bottom:14px;">
-              <label for="emailBodyTextarea">Email Body (safe to edit before copying)</label>
-              <textarea id="emailBodyTextarea"></textarea>
-            </div>
-            <div class="card-actions">
-              <button id="copyEmailTabBtn" type="button" class="btn btn-primary">Copy Email Draft</button>
-              <button id="resetEmailDraftBtn" type="button" class="btn btn-secondary">Refresh From Current Queue</button>
+
+            <div id="smsComposerPane" style="display:none;">
+              <div class="email-field" style="margin-bottom:8px;">
+                <label for="smsBodyTextarea">Quick Text Message (2&ndash;4 sentences, plain English &mdash; safe to edit)</label>
+                <textarea id="smsBodyTextarea" class="sms-textarea"></textarea>
+              </div>
+              <div id="smsCharCount" class="sms-meta">0 characters</div>
+              <div class="card-actions">
+                <button id="copySmsBtn" type="button" class="btn btn-primary">Copy Text Message</button>
+                <button id="resetSmsDraftBtn" type="button" class="btn btn-secondary">Refresh From Current Queue</button>
+              </div>
             </div>
           </div>
 
@@ -613,8 +652,9 @@
         <ul>
           <li>Parsing, cleanup checks, thumbnail previews, and export generation run locally inside your browser tab's memory.</li>
           <li>Your file contents are <strong>not</strong> uploaded to, stored on, or readable by Operator.</li>
-          <li>This page does not use cookies, ad trackers, session-replay scripts, or browser storage (<code>localStorage</code>, <code>sessionStorage</code>, or <code>IndexedDB</code>) to save your files.</li>
-          <li>Closing or refreshing the browser tab clears your processed data from active page memory.</li>
+          <li>This page does not use cookies, ad trackers, session-replay scripts, or browser storage to save your uploaded files, row contents, or personal data.</li>
+          <li>If you customize rules in the <strong>Customize Rules</strong> drawer, <em>only</em> those non-sensitive preferences (the numeric price-jump threshold and checklist document names) are saved locally in your browser's <code>localStorage</code> so they stay put next time you visit. You can reset them anytime.</li>
+          <li>Closing or refreshing the browser tab clears your processed files and optional reviewer name from active page memory.</li>
         </ul>
         <p><em>(If you click an optional feature that fetches an extra language pack&mdash;such as optional browser OCR&mdash;your browser downloads that public library file once, while your document itself stays inside the browser.)</em></p>
 
@@ -633,15 +673,115 @@
     </div>
   </div>
 
-  <!-- Thumbnail Crop Lightbox Modal -->
+  <!-- Click-to-Jump Full-Page Highlight & Crop Modal -->
   <div id="lightboxModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="lightboxTitle">
-    <div class="modal-box">
+    <div class="modal-box modal-box-xl">
       <div class="modal-header">
-        <h3 id="lightboxTitle" class="modal-title">Preview</h3>
+        <div class="lightbox-title-wrap">
+          <h3 id="lightboxTitle" class="modal-title">Preview</h3>
+          <span id="lightboxCounter" class="badge" style="display:none;">1 / 1</span>
+        </div>
         <button id="lightboxCloseBtn" type="button" class="btn btn-secondary btn-sm">Close</button>
       </div>
-      <div class="modal-body">
-        <img id="lightboxImg" src="" alt="Enlarged document crop preview" />
+      <div id="lightboxToggleBar" class="lightbox-toolbar" style="display:none;">
+        <div class="segmented-toggle" role="tablist" aria-label="Document preview layout">
+          <button id="lightboxViewBothBtn" type="button" class="seg-btn active" role="tab" aria-selected="true">Side-by-Side</button>
+          <button id="lightboxViewCropBtn" type="button" class="seg-btn" role="tab" aria-selected="false">Cropped Spot</button>
+          <button id="lightboxViewPageBtn" type="button" class="seg-btn" role="tab" aria-selected="false">Full Page</button>
+        </div>
+      </div>
+      <div class="modal-body modal-scroll">
+        <div id="lightboxGrid" class="lightbox-grid view-crop">
+          <div id="lightboxCropPane" class="lightbox-pane">
+            <div class="lightbox-pane-label">Zoomed Spot</div>
+            <img id="lightboxImg" src="" alt="Enlarged document crop preview" />
+            <div id="lightboxCropCaption" class="lightbox-caption"></div>
+          </div>
+          <div id="lightboxPagePane" class="lightbox-pane" style="display:none;">
+            <div class="lightbox-pane-label">Full Page Location</div>
+            <div class="full-page-stage">
+              <img id="lightboxPageImg" src="" alt="Full PDF page with highlighted spot" />
+              <div id="lightboxHighlightRect" class="highlight-rect amber" aria-hidden="true" style="display:none;">
+                <span id="lightboxHighlightTag" class="highlight-tag"></span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div id="lightboxFooter" class="modal-footer-nav" style="display:none;">
+        <button id="lightboxPrevBtn" type="button" class="btn btn-secondary btn-sm">&larr; Previous Spot</button>
+        <button id="lightboxNextBtn" type="button" class="btn btn-secondary btn-sm">Next Spot &rarr;</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Printable One-Page Cover Sheet Modal -->
+  <div id="coverSheetModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="coverSheetModalTitle">
+    <div class="modal-box modal-box-lg print-modal-box">
+      <div class="modal-header no-print">
+        <h3 id="coverSheetModalTitle" class="modal-title">Cover Sheet / Print Summary</h3>
+        <button id="coverSheetCloseBtn" type="button" class="btn btn-secondary btn-sm">Close</button>
+      </div>
+      <div class="modal-body modal-body-text modal-scroll">
+        <div class="cover-controls no-print">
+          <div class="email-field" style="flex:1 1 220px;">
+            <label for="coverReviewerInput">Reviewer Name (optional &mdash; in-memory only, never saved)</label>
+            <input id="coverReviewerInput" type="text" placeholder="e.g. Alex Rivera" />
+          </div>
+          <div class="cover-action-btns">
+            <button id="copyCoverTextBtn" type="button" class="btn btn-secondary btn-sm">Copy Plain-Text Summary</button>
+            <button id="printCoverBtn" type="button" class="btn btn-primary btn-sm">Print / Save PDF</button>
+          </div>
+        </div>
+        <div id="coverSheetContent" class="cover-sheet"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Customize Rules Drawer / Modal (Settings Only — Zero File Storage) -->
+  <div id="rulesModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="rulesModalTitle">
+    <div class="modal-box modal-box-md">
+      <div class="modal-header">
+        <h3 id="rulesModalTitle" class="modal-title">Customize Rules</h3>
+        <button id="rulesCloseBtn" type="button" class="btn btn-secondary btn-sm">Close</button>
+      </div>
+      <div class="modal-body modal-body-text modal-scroll">
+        <p class="rules-privacy-note">
+          Only these non-sensitive rule settings (threshold % and checklist labels) are saved locally in this browser. Uploaded files and row contents are <strong>never</strong> saved.
+        </p>
+
+        <div id="rulesInvoiceSection" class="rules-section">
+          <h4>Vendor Invoice Price-Jump Threshold</h4>
+          <p style="font-size:0.86rem;margin-bottom:10px;">
+            Flag any line item priced above the item median by more than this percentage. Changes re-run immediately on the active dataset.
+          </p>
+          <div class="threshold-control">
+            <input id="priceJumpRange" type="range" min="5" max="50" step="1" value="15" aria-label="Price jump threshold percentage slider" />
+            <input id="priceJumpNumber" type="number" min="5" max="50" step="1" value="15" aria-label="Price jump threshold percentage value" />
+            <span id="priceJumpDisplay" class="badge amber">&gt; 15%</span>
+          </div>
+        </div>
+
+        <div id="rulesPacketSection" class="rules-section">
+          <h4>Packet Checklist Documents</h4>
+          <p style="font-size:0.86rem;margin-bottom:10px;">
+            Toggle items on/off, switch Required vs. Optional, remove items, or add your own document name. Changes re-check the active packet immediately.
+          </p>
+          <div id="checklistEditorList" class="checklist-editor-list"></div>
+          <div class="checklist-add-row">
+            <input id="newChecklistItemInput" type="text" placeholder="e.g. Lead-Based Paint Addendum" maxlength="120" />
+            <label class="checklist-req-inline" for="newChecklistRequiredCheck">
+              <input id="newChecklistRequiredCheck" type="checkbox" checked />
+              <span>Required</span>
+            </label>
+            <button id="addChecklistItemBtn" type="button" class="btn btn-primary btn-sm">Add Item</button>
+          </div>
+        </div>
+
+        <div class="modal-actions" style="margin-top:16px;">
+          <button id="resetRulesBtn" type="button" class="btn btn-secondary">Reset to Default</button>
+          <button id="rulesDoneBtn" type="button" class="btn btn-primary">Done</button>
+        </div>
       </div>
     </div>
   </div>

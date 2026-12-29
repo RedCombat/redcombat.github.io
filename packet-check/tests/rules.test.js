@@ -7,13 +7,26 @@ import { fileURLToPath } from 'node:url';
 import { SAMPLE_RAW_INVOICES } from '../data/sampleInvoices.js';
 import { buildSamplePacketDocuments } from '../data/samplePacket.js';
 import {
+  buildEffectiveChecklist,
+  clampPriceJumpThreshold,
+  cloneDefaultChecklistItems,
+  createCustomChecklistItem,
+  saveUserPreferences
+} from '../config/userSettings.js';
+import {
+  computeInvoiceImpact,
   normalizeDate,
   parseMoney,
   processInvoiceRows,
   validateEditedInvoiceRow
 } from '../engine/invoiceRules.js';
-import { evaluatePacket, getPacketReadinessLine } from '../engine/packetRules.js';
-import { buildMissingItemsEmail } from '../engine/emailDraft.js';
+import {
+  computePacketImpact,
+  evaluatePacket,
+  getPacketReadinessLine
+} from '../engine/packetRules.js';
+import { buildMissingItemsEmail, buildMissingItemsSms } from '../engine/emailDraft.js';
+import { buildCoverSheetData, buildCoverSheetText } from '../engine/coverSheet.js';
 import {
   matrixToInvoiceRows,
   parseCsvMatrix,
@@ -401,7 +414,149 @@ test('Safe sample download files exist inside packet-check/samples/', () => {
   }
 });
 
-test('CSP enforces connect-src none and JS codebase contains zero storage/cookie/analytics calls', () => {
+test('Impact banner computes exact duplicate + math mismatch + price-jump delta and updates live', () => {
+  const { rows } = processInvoiceRows(SAMPLE_RAW_INVOICES);
+  const impact = computeInvoiceImpact(rows);
+
+  // Sample dataset math:
+  // Row 8 (dup LS-1042): $136.00
+  // Row 9 (price jump HC-309: ($40.50 - $32.00) * 4): $34.00
+  // Row 10 (math mismatch AF-890: |$155.00 - 3*$45.00|): $20.00
+  // Total Amber flagged = $190.00; 2 Red rows held back safely (TBD never turned into $0.00)
+  assert.equal(impact.duplicateCount, 1);
+  assert.equal(impact.duplicateAmount, 136);
+  assert.equal(impact.priceJumpCount, 1);
+  assert.equal(impact.priceJumpAmount, 34);
+  assert.equal(impact.mathMismatchCount, 1);
+  assert.equal(impact.mathMismatchAmount, 20);
+  assert.equal(impact.totalFlaggedAmount, 190);
+  assert.equal(impact.redCount, 2);
+  assert.match(impact.headline, /1 potential duplicate \(\$136\.00\)/);
+  assert.match(impact.headline, /\$20\.00 math mismatch/);
+  assert.match(impact.headline, /\$34\.00 price jump/);
+  assert.match(impact.headline, /\$190\.00 flagged before payment/);
+  assert.match(impact.subline, /2 rows held back safely/i);
+
+  // Approving duplicate row shrinks impact live
+  rows[7].status = 'green';
+  const afterApprove = computeInvoiceImpact(rows);
+  assert.equal(afterApprove.duplicateCount, 0);
+  assert.equal(afterApprove.totalFlaggedAmount, 54);
+
+  // Resolving all rows reports all clear
+  rows.forEach((r) => {
+    r.status = 'green';
+  });
+  const clearImpact = computeInvoiceImpact(rows);
+  assert.equal(clearImpact.allClear, true);
+  assert.equal(clearImpact.totalFlaggedAmount, 0);
+  assert.match(clearImpact.headline, /all clear/i);
+});
+
+test('Packet impact banner estimates ~4 min per unresolved missing/flagged item', () => {
+  const { documents } = evaluatePacket(buildSamplePacketDocuments());
+  const impact = computePacketImpact(documents, 4);
+  assert.equal(impact.totalItems, 3);
+  assert.equal(impact.missingCount, 1);
+  assert.equal(impact.flaggedCount, 2);
+  assert.equal(impact.estimatedMinutes, 12);
+  assert.match(impact.headline, /~12 min saved/);
+
+  // Resolve 1 item -> drops to 2 items (~8 min saved)
+  documents.find((d) => d.status === 'amber').status = 'green';
+  const updated = computePacketImpact(documents, 4);
+  assert.equal(updated.totalItems, 2);
+  assert.equal(updated.estimatedMinutes, 8);
+});
+
+test('SMS follow-up draft stays concise, lists only unresolved items, and updates live', () => {
+  const { documents } = evaluatePacket(buildSamplePacketDocuments());
+  const sms1 = buildMissingItemsSms({ documents, propertyLabel: '412 Cedar Ridge Ln' });
+  assert.equal(sms1.itemCount, 3);
+  assert.match(sms1.text, /412 Cedar Ridge Ln/);
+  assert.match(sms1.text, /Seller's Disclosure/i);
+  assert.match(sms1.text, /sample_contract_20-19\.pdf/);
+  assert.match(sms1.text, /sample_water_disclosure_61-0\.pdf/);
+  assert.doesNotMatch(sms1.text, /sample_amendment_signed\.pdf/);
+
+  // Mark contract verified -> removed from SMS
+  const contractDoc = documents.find((d) => d.checklistId === 'contract-20-19');
+  contractDoc.status = 'green';
+  contractDoc.humanDecision = 'verified';
+  const sms2 = buildMissingItemsSms({ documents, propertyLabel: '412 Cedar Ridge Ln' });
+  assert.equal(sms2.itemCount, 2);
+  assert.doesNotMatch(sms2.text, /sample_contract_20-19\.pdf/);
+
+  // All resolved -> concise all-clear SMS
+  documents.forEach((d) => {
+    d.status = 'green';
+  });
+  const smsClear = buildMissingItemsSms({ documents, propertyLabel: '412 Cedar Ridge Ln' });
+  assert.equal(smsClear.itemCount, 0);
+  assert.match(smsClear.text, /looks complete/i);
+});
+
+test('Custom price-jump threshold re-evaluates invoice rows dynamically', () => {
+  const dataset = [
+    { source: 'a.csv', vendor: 'Vendor A', invoice: '1', date: '2026-12-01', item: 'Widget', qty: '1', unitPrice: '100', lineTotal: '100' },
+    { source: 'a.csv', vendor: 'Vendor A', invoice: '2', date: '2026-12-02', item: 'Widget', qty: '1', unitPrice: '100', lineTotal: '100' },
+    { source: 'a.csv', vendor: 'Vendor A', invoice: '3', date: '2026-12-03', item: 'Widget', qty: '1', unitPrice: '120', lineTotal: '120' }
+  ];
+
+  // At 15%, +20% jump is flagged Amber ($20.00 delta)
+  const res15 = processInvoiceRows(dataset, { priceJumpThresholdPct: 15 });
+  assert.equal(res15.rows[2].status, 'amber');
+  assert.equal(computeInvoiceImpact(res15.rows).priceJumpAmount, 20);
+
+  // Raise threshold to 25% -> +20% is now Green
+  const res25 = processInvoiceRows(dataset, { priceJumpThresholdPct: 25 });
+  assert.equal(res25.rows[2].status, 'green');
+  assert.equal(computeInvoiceImpact(res25.rows).priceJumpCount, 0);
+
+  // Clamping enforces safe 5%–50% bounds
+  assert.equal(clampPriceJumpThreshold(1), 5);
+  assert.equal(clampPriceJumpThreshold(90), 50);
+  assert.equal(clampPriceJumpThreshold('22'), 22);
+  assert.equal(clampPriceJumpThreshold('bad'), 15);
+});
+
+test('Custom checklist items add/toggle/remove cleanly and Cover Sheet formats both modes', () => {
+  const items = cloneDefaultChecklistItems();
+  const custom = createCustomChecklistItem('Lead-Based Paint Addendum', true);
+  assert.ok(custom);
+  items.push(custom);
+
+  // Round-trip through saveUserPreferences sanitizer to guarantee keywords are preserved
+  const saved = saveUserPreferences({ priceJumpThresholdPct: 15, packetChecklistItems: items });
+  const savedCustom = saved.packetChecklistItems.find((i) => i.id === custom.id);
+  assert.ok(savedCustom);
+  assert.ok(Array.isArray(savedCustom.keywords) && savedCustom.keywords.length > 0);
+
+  const checklist = buildEffectiveChecklist(saved.packetChecklistItems);
+  const packetEval = evaluatePacket(buildSamplePacketDocuments(), checklist);
+  assert.ok(packetEval.documents.some((d) => d.isMissingChecklistDoc && d.checklistId === custom.id));
+
+  // Disable custom item -> no longer flagged missing
+  savedCustom.enabled = false;
+  const evalDisabled = evaluatePacket(buildSamplePacketDocuments(), buildEffectiveChecklist(saved.packetChecklistItems));
+  assert.equal(evalDisabled.documents.some((d) => d.checklistId === custom.id), false);
+
+  // Cover sheet plain text includes reviewer name, counts, checklist, and disclaimer
+  const coverData = buildCoverSheetData({
+    mode: 'packet',
+    datasetTitle: 'Test Packet',
+    reviewerName: 'Alex Reviewer',
+    timestamp: new Date('2026-12-29T16:30:00Z'),
+    packetDocs: packetEval.documents,
+    checklistStatus: packetEval.checklistStatus
+  });
+  const coverText = buildCoverSheetText(coverData);
+  assert.match(coverText, /Reviewer: Alex Reviewer/);
+  assert.match(coverText, /Not legal, tax, accounting, or brokerage compliance advice/i);
+  assert.match(coverText, /Lead-Based Paint Addendum/);
+});
+
+test('CSP enforces connect-src none and localStorage is confined strictly to config/userSettings.js', () => {
   const html = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
   assert.match(html, /http-equiv="Content-Security-Policy"/i);
   assert.match(html, /connect-src 'none'/i);
@@ -415,15 +570,32 @@ test('CSP enforces connect-src none and JS codebase contains zero storage/cookie
     }
   });
 
-  const forbidden = /\b(localStorage|sessionStorage|indexedDB|document\.cookie|gtag|mixpanel|posthog|hotjar)\b/;
+  const alwaysForbidden = /\b(sessionStorage|indexedDB|document\.cookie|gtag|mixpanel|posthog|hotjar)\b/;
+  const localStoragePattern = /\blocalStorage\b/;
+
   files.forEach((filePath) => {
     const content = fs.readFileSync(filePath, 'utf8');
-    // Strip single-line and block comments so explanatory notes like "zero localStorage" don't false-trigger
+    // Strip single-line and block comments so explanatory notes don't false-trigger
     const codeOnly = content.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+    const base = path.basename(filePath);
+
     assert.equal(
-      forbidden.test(codeOnly),
+      alwaysForbidden.test(codeOnly),
       false,
-      `Forbidden storage/tracking API found in ${path.basename(filePath)}`
+      `Forbidden storage/tracking API found in ${base}`
     );
+
+    if (base !== 'userSettings.js') {
+      assert.equal(
+        localStoragePattern.test(codeOnly),
+        false,
+        `localStorage is allowed ONLY in config/userSettings.js (found in ${base})`
+      );
+    }
   });
+
+  // Verify userSettings.js only uses the single preferences key and preserves keywords
+  const settingsSrc = fs.readFileSync(path.join(rootDir, 'config', 'userSettings.js'), 'utf8');
+  assert.match(settingsSrc, /packetCheck\.preferences\.v1/);
+  assert.match(settingsSrc, /\bkeywords,/);
 });
