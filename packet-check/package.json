@@ -1,0 +1,10 @@
+{
+  "name": "packet-check",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Human-first browser-only Document & Sheet Pre-Flight Checker",
+  "scripts": {
+    "test": "node --test tests/rules.test.js"
+  }
+}
