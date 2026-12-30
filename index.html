@@ -35,9 +35,75 @@
     }
 
     header {
-      padding: 2.5rem 0 2rem;
-      border-bottom: 1px solid var(--border);
+      position: relative;
+      overflow: hidden;
+      background-color: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 2.75rem 2rem 2.25rem;
       margin-bottom: 2.5rem;
+    }
+
+    /* Replace images/aiden-bg.jpg with your newer graduation photo anytime */
+    header::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      left: 44%;
+      background: url("images/aiden-bg.jpg") center 20% / cover no-repeat;
+      opacity: 0.58;
+      pointer-events: none;
+    }
+
+    header::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background:
+        linear-gradient(
+          90deg,
+          var(--card) 0%,
+          var(--card) 44%,
+          rgba(30, 41, 59, 0.72) 56%,
+          rgba(30, 41, 59, 0.16) 78%,
+          rgba(30, 41, 59, 0.28) 100%
+        ),
+        linear-gradient(
+          180deg,
+          rgba(30, 41, 59, 0.1) 0%,
+          rgba(30, 41, 59, 0) 60%,
+          rgba(30, 41, 59, 0.52) 100%
+        );
+      pointer-events: none;
+    }
+
+    header > * {
+      position: relative;
+      z-index: 1;
+    }
+
+    header p {
+      max-width: 420px;
+    }
+
+    @media (max-width: 640px) {
+      header {
+        padding: 2rem 1.25rem 1.75rem;
+      }
+
+      header::before {
+        left: 0;
+        background-position: center 18%;
+        opacity: 0.26;
+      }
+
+      header::after {
+        background: linear-gradient(
+          180deg,
+          rgba(30, 41, 59, 0.62) 0%,
+          rgba(30, 41, 59, 0.88) 100%
+        );
+      }
     }
 
     h1 {
@@ -62,16 +128,18 @@
     .links a {
       color: var(--text);
       text-decoration: none;
+      background: rgba(15, 23, 42, 0.72);
       border: 1px solid var(--border);
       padding: 0.4rem 0.9rem;
       border-radius: 6px;
       font-size: 0.9rem;
-      transition: border-color 0.2s, color 0.2s;
+      transition: border-color 0.2s, color 0.2s, background-color 0.2s;
     }
 
     .links a:hover {
       border-color: var(--accent);
       color: var(--accent);
+      background: rgba(15, 23, 42, 0.92);
     }
 
     section {
@@ -156,6 +224,112 @@
       font-size: 0.95rem;
     }
 
+    .card-bg {
+      position: relative;
+      overflow: hidden;
+    }
+
+    .card-bg > * {
+      position: relative;
+      z-index: 1;
+    }
+
+    /* Replace images/aiden-aircraft-2.jpg anytime */
+    .card-skills {
+      min-height: 175px;
+      display: flex;
+      align-items: center;
+    }
+
+    .card-skills::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      left: 60%;
+      background: url("images/aiden-aircraft-2.jpg") center 20% / cover no-repeat;
+      opacity: 0.48;
+      pointer-events: none;
+    }
+
+    .card-skills::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(
+        90deg,
+        var(--card) 0%,
+        var(--card) 60%,
+        rgba(30, 41, 59, 0.74) 72%,
+        rgba(30, 41, 59, 0.16) 88%,
+        rgba(30, 41, 59, 0.28) 100%
+      );
+      pointer-events: none;
+    }
+
+    .card-skills .clean-list {
+      max-width: 505px;
+    }
+
+    .card-paper {
+      display: grid;
+      grid-template-columns: 1fr 235px;
+      gap: 1.25rem;
+      align-items: center;
+    }
+
+    .paper-clipping {
+      display: block;
+      border-radius: 8px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+      background: #e5e5e0;
+      transition: transform 0.2s, border-color 0.2s;
+    }
+
+    .paper-clipping:hover {
+      transform: translateY(-2px);
+      border-color: var(--accent);
+    }
+
+    .paper-clipping img {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+
+    .paper-hint {
+      display: block;
+      margin-top: 0.35rem;
+      font-size: 0.75rem;
+      color: var(--muted);
+      text-align: center;
+    }
+
+    @media (max-width: 640px) {
+      .card-skills::before {
+        left: 0;
+        background-position: center 18%;
+        opacity: 0.18;
+      }
+
+      .card-skills::after {
+        background: linear-gradient(
+          180deg,
+          rgba(30, 41, 59, 0.76) 0%,
+          rgba(30, 41, 59, 0.9) 100%
+        );
+      }
+
+      .card-paper {
+        grid-template-columns: 1fr;
+      }
+
+      .paper-figure {
+        max-width: 280px;
+        margin: 0 auto;
+      }
+    }
+
     footer {
       border-top: 1px solid var(--border);
       padding-top: 1.5rem;
@@ -170,7 +344,7 @@
     <!-- HEADER / INTRO -->
     <header>
       <h1>Aiden Gravett</h1>
-      <p class="subtitle">Computer Science &amp; Data Science Graduate &bull; San Antonio, TX</p>
+      <p class="subtitle">Computer Science &amp; Data Science Graduate<br />San Antonio, TX</p>
       <p>
         Building machine learning pipelines, geospatial analytics, and local AI/automation tools.
         Always experimenting with new tech, code, and hands-on projects.
@@ -181,12 +355,13 @@
         <a href="https://www.linkedin.com/in/aiden-gravett/" target="_blank" rel="noopener">LinkedIn</a>
         <a href="mailto:gravettaiden@gmail.com">Email Me</a>
         <a href="packet-check/" class="btn">Try Packet &amp; Sheet Checker</a>
+        <a href="https://redcombat.itch.io/galactica-tower-defender" target="_blank" rel="noopener" class="btn">Play Galactica Tower Defender</a>
       </div>
     </header>
 
-    <!-- EDUCATION -->
+    <!-- EDUCATION & HONORS -->
     <section>
-      <h2>Education</h2>
+      <h2>Education &amp; Honors</h2>
       <div class="card">
         <div class="card-header">
           <span class="card-title">B.S. in Computer Science — Concentration in Data Science</span>
@@ -194,15 +369,44 @@
         </div>
         <p class="meta">University of Texas at San Antonio (UTSA)</p>
         <p style="margin-top: 0.5rem;">
-          Overall GPA: 3.42 &bull; Major GPA: 3.53 &bull; Data Science Concentration GPA: 3.83
+          Overall GPA: 3.42 / 4.00 &bull; Major GPA: 3.53 &bull; Data Science Concentration GPA: 3.83
         </p>
+        <p class="meta" style="margin-top: 0.4rem;">
+          <strong>Relevant Coursework:</strong> Operating Systems, Computer Architecture, Computer Organization, Database Systems, Data Science, Cybersecurity
+        </p>
+      </div>
+      <div class="card card-bg card-paper">
+        <div>
+          <div class="card-header">
+            <span class="card-title">SkillsUSA Regional Engineering Contest (DoDEA Division)</span>
+            <span class="meta">2021</span>
+          </div>
+          <p class="meta" style="margin-bottom: 0.5rem;">3rd Place &bull; 3D Bioprinter Prototype &bull; Kaiserslautern High School</p>
+          <p>
+            Earned 3rd place in the virtual DoDEA Europe regional engineering contest for building and presenting a 3D bioprinter prototype. Featured in the <em>Kaiserslautern American</em>.
+          </p>
+          <div class="tags">
+            <span class="tag">Engineering</span>
+            <span class="tag">3D Bioprinter</span>
+            <span class="tag">DoDEA</span>
+          </div>
+        </div>
+        <figure class="paper-figure">
+          <a href="images/aiden-skillsusa-paper.jpg" target="_blank" rel="noopener" class="paper-clipping">
+            <img src="images/aiden-skillsusa-paper.jpg" alt="Kaiserslautern American clipping: Aiden Gravett, KHS Senior and 3rd Place Winner (Engineering Contest), attaches a print head to his 3D Bioprinter prototype." />
+          </a>
+          <span class="paper-hint">Click clipping to zoom</span>
+        </figure>
       </div>
       <div class="card">
         <div class="card-header">
           <span class="card-title">CyberPatriot National Youth Cyber Defense Competition</span>
           <span class="meta">2020 – 2021</span>
         </div>
-        <p class="meta">3rd Place in Europe (DoDEA Division) &bull; Linux System Hardening</p>
+        <p class="meta" style="margin-bottom: 0.4rem;">3rd Place Finalist — DoDDS Europe Division &bull; System Hardening</p>
+        <p>
+          Audited and hardened Linux (Ubuntu/Debian), Windows, and Cisco networking systems under 4-hour competition constraints; remediated 30+ vulnerabilities per round using firewall rules and SCAP/STIG guidance.
+        </p>
       </div>
     </section>
 
@@ -216,13 +420,30 @@
           <span class="meta"><a href="https://github.com/Redcombat/SanAntonio-311-Service-Analytics" target="_blank" rel="noopener" style="color: var(--accent);">View Repo &rarr;</a></span>
         </div>
         <p>
-          Machine learning classification and geospatial clustering analysis on municipal 311 service call data to uncover neighborhood demand patterns and coverage gaps.
+          Analyzed 90,000+ municipal 311 service call records with Random Forest, SVM, Decision Trees, and 1,000-feature TF-IDF vectorization (83.99% accuracy; 13.6% overdue recall, revealing intake text alone misses resolution delays). Clustered 50,000 geolocated calls into 5 spatial demand zones with K-Means.
         </p>
         <div class="tags">
           <span class="tag">Python</span>
           <span class="tag">Pandas</span>
+          <span class="tag">NumPy</span>
           <span class="tag">Scikit-learn</span>
+          <span class="tag">TF-IDF</span>
           <span class="tag">K-Means</span>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <span class="card-title">Relational Database Engine &amp; SQL Analytics Pipeline</span>
+          <span class="meta">Nov 2025</span>
+        </div>
+        <p>
+          Architected a normalized 4-table retail schema (customers, invoices, line items, products) enforcing foreign keys and constraints, with verified multi-table reporting queries for customer spend, inventory valuations, zero-order segments, and deduplicated revenue totals.
+        </p>
+        <div class="tags">
+          <span class="tag">MySQL</span>
+          <span class="tag">SQL</span>
+          <span class="tag">Relational Schema Design</span>
         </div>
       </div>
 
@@ -244,15 +465,16 @@
 
       <div class="card">
         <div class="card-header">
-          <span class="card-title">Jarvis Local Voice Assistant</span>
-          <span class="meta">Personal Project</span>
+          <span class="card-title">Jarvis Local Voice Assistant &amp; Automation Engine</span>
+          <span class="meta">Oct 2026</span>
         </div>
         <p>
-          Voice-interactive desktop assistant running local LLMs with speech recognition, text-to-speech, and live web search integration.
+          Voice-interactive desktop assistant and standalone local AI workflow orchestrator using Ollama and Python with zero cloud API costs. Tuned model context sizes and memory limits to cut prompt latency by 35% (4.2s &rarr; 2.7s per query) on local hardware.
         </p>
         <div class="tags">
           <span class="tag">Python</span>
           <span class="tag">Ollama</span>
+          <span class="tag">Linux / Bash</span>
           <span class="tag">Automation</span>
         </div>
       </div>
@@ -260,7 +482,7 @@
       <div class="card">
         <div class="card-header">
           <span class="card-title">Galactica Tower Defender</span>
-          <span class="meta">Game Dev</span>
+          <span class="meta"><a href="https://redcombat.itch.io/galactica-tower-defender" target="_blank" rel="noopener" style="color: var(--accent);">Play on itch.io &rarr;</a></span>
         </div>
         <p>
           2D arcade tower defense game featuring custom pixel-art sprites, multi-turret placements, wave progression, and Overdrive powerups.
@@ -276,11 +498,12 @@
     <!-- SKILLS -->
     <section>
       <h2>Skills</h2>
-      <div class="card">
+      <div class="card card-bg card-skills">
         <ul class="clean-list">
-          <li><strong>Languages:</strong> Python, Go, SQL, HTML/CSS</li>
-          <li><strong>Data &amp; ML:</strong> Pandas, Scikit-learn, XGBoost, Geospatial Clustering, Jupyter / Google Colab</li>
-          <li><strong>Tools:</strong> Git &amp; GitHub, Linux, Ollama, VS Code</li>
+          <li><strong>Languages:</strong> Python, Go, SQL (MySQL, SQLite), C, Java, Bash / Shell Scripting, HTML/CSS</li>
+          <li><strong>Data Science &amp; ML:</strong> Pandas, NumPy, Scikit-learn, XGBoost, TF-IDF, K-Means Clustering, Exploratory Data Analysis (EDA), Jupyter / Google Colab</li>
+          <li><strong>Developer Tools:</strong> Git &amp; GitHub, VS Code, Linux (Ubuntu/Debian), VirtualBox, Windows</li>
+          <li><strong>AI &amp; Systems:</strong> Ollama, Local LLM Orchestration, REST APIs, System Hardening</li>
         </ul>
       </div>
     </section>
