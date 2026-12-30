@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ghostjob-radar — Data Job Integrity &amp; Skill Demand Dashboard</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="container">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+            <circle cx="12" cy="12" r="9" stroke="#38bdf8" stroke-width="1.6" opacity="0.45"/>
+            <circle cx="12" cy="12" r="5" stroke="#34d399" stroke-width="1.5" opacity="0.7"/>
+            <path d="M12 12L18.5 6.5" stroke="#38bdf8" stroke-width="2" stroke-linecap="round"/>
+            <circle cx="12" cy="12" r="2" fill="#38bdf8"/>
+            <circle cx="17.2" cy="7.6" r="1.6" fill="#ef4444"/>
+          </svg>
+        </div>
+        <div>
+          <h1>ghostjob-radar</h1>
+          <p>Data Job Integrity Scoring, Repost Detection &amp; Real-Time Skill Demand</p>
+        </div>
+      </div>
+      <div class="topbar-meta">
+        <a href="../" class="pill" style="text-decoration:none;">&#8592; Portfolio</a>
+        <span id="mode-badge" class="pill pill-demo"><span class="dot"></span>Demo Seed</span>
+        <span id="updated-at" class="pill">Loading…</span>
+      </div>
+    </header>
+
+    <!-- KPI Strip -->
+    <section class="kpi-grid" aria-label="Key Performance Indicators">
+      <div class="kpi-card">
+        <div class="kpi-label">Total Active Roles</div>
+        <div class="kpi-value" id="kpi-total">—</div>
+        <div class="kpi-sub" id="kpi-total-sub">Across all active sources</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Low-Risk Fresh (&lt;14d)</div>
+        <div class="kpi-value" id="kpi-fresh">—</div>
+        <div class="kpi-sub" id="kpi-fresh-sub">Fresh postings with score 0–24</div>
+        <div class="kpi-bar"><div id="kpi-fresh-bar" style="width:0%;background:#22c55e;"></div></div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Avg Ghost Score</div>
+        <div class="kpi-value" id="kpi-score">—</div>
+        <div class="kpi-sub" id="kpi-score-sub">0 (fresh) → 100 (high risk)</div>
+        <div class="kpi-bar"><div id="kpi-score-bar" style="width:0%;background:#f59e0b;"></div></div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Median Disclosed Salary</div>
+        <div class="kpi-value" id="kpi-salary">—</div>
+        <div class="kpi-sub" id="kpi-salary-sub">Annualized midpoint when disclosed</div>
+      </div>
+    </section>
+
+    <!-- Top 10 Freshest Low-Risk Picks -->
+    <section class="card picks-card" aria-label="Top 10 Picks">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">Top 10 Picks — Nationwide US New-Grad &amp; Early-Career (Max 1 per Company · Risk ≤ 35)</h2>
+          <p class="card-subtitle">Prioritizes Entry/New Grad &gt; Mid, $100k+ disclosed salary bonus, lowest ghost risk, and freshness</p>
+        </div>
+        <div class="picks-controls">
+          <div class="segmented" role="group" aria-label="Top 10 role scope">
+            <button class="picks-scope-btn active" data-scope="all">All CS Roles</button>
+            <button class="picks-scope-btn" data-scope="data">Data Roles</button>
+          </div>
+          <label class="toggle-pill" title="Include Intern, Co-op, PhD, and Master's-only roles in Top 10">
+            <input id="picks-include-interns" type="checkbox" />
+            <span>Include Internships</span>
+          </label>
+          <label class="toggle-pill" title="Include Senior, Staff, Principal, Lead, and Director roles in Top 10">
+            <input id="picks-include-senior" type="checkbox" />
+            <span>Include Senior</span>
+          </label>
+          <span id="picks-count" class="pill pill-live">Top 10</span>
+        </div>
+      </div>
+      <div id="top-picks-grid" class="picks-grid"></div>
+    </section>
+
+    <!-- Analytics Row -->
+    <section class="analytics-grid">
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Top 15 Requested Skills — DA vs DE vs DS</h2>
+            <p class="card-subtitle">Hover any skill group to compare demand across role families</p>
+          </div>
+          <div class="chart-controls">
+            <div class="legend">
+              <span class="legend-item"><span class="swatch" style="background:#38bdf8;"></span>DA</span>
+              <span class="legend-item"><span class="swatch" style="background:#34d399;"></span>DE</span>
+              <span class="legend-item"><span class="swatch" style="background:#a78bfa;"></span>DS</span>
+            </div>
+            <div class="segmented" role="group" aria-label="Skill chart metric">
+              <button class="metric-btn active" data-metric="count">Count</button>
+              <button class="metric-btn" data-metric="pct">% Role</button>
+            </div>
+          </div>
+        </div>
+        <div id="skill-chart-wrap">
+          <svg id="skill-chart-svg" viewBox="0 0 760 310" role="img" aria-label="Top 15 skill demand chart comparing DA, DE, and DS"></svg>
+        </div>
+      </div>
+
+      <div class="side-stack">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Risk Tier Distribution</h2>
+              <p class="card-subtitle">Updates dynamically with table filters</p>
+            </div>
+          </div>
+          <div id="tier-breakdown"></div>
+        </div>
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Latest Data Quality Audit</h2>
+              <p class="card-subtitle" id="dq-run-id">—</p>
+            </div>
+          </div>
+          <div id="dq-summary" class="dq-grid"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Interactive Job Explorer -->
+    <section class="card">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">Interactive Job Feed &amp; Ghost-Score Explorer</h2>
+          <p class="card-subtitle">Click any posting row to inspect itemized risk signals, detected skills, and source link</p>
+        </div>
+        <div class="header-actions">
+          <span id="status-summary" class="pill">Saved: 0 · Applied: 0 · Hidden: 0</span>
+          <span id="table-count" class="pill">0 postings</span>
+          <button id="export-csv-btn" class="btn-export" type="button" title="Export currently filtered jobs to CSV">
+            &#8681; Export CSV
+          </button>
+        </div>
+      </div>
+
+      <div class="filters">
+        <div class="filter-group">
+          <span class="filter-label">Role</span>
+          <button class="role-btn active" data-role="ALL">All</button>
+          <button class="role-btn" data-role="DA">DA</button>
+          <button class="role-btn" data-role="DE">DE</button>
+          <button class="role-btn" data-role="DS">DS</button>
+          <button class="role-btn" data-role="AE">AE</button>
+          <button class="role-btn" data-role="CS">CS / SWE</button>
+        </div>
+
+        <div class="filter-group">
+          <span class="filter-label">Level</span>
+          <select id="level-filter" class="select" aria-label="Filter by experience level">
+            <option value="ALL">All Levels</option>
+            <option value="Entry / New Grad">Entry / New Grad</option>
+            <option value="Mid">Mid</option>
+            <option value="Senior">Senior</option>
+          </select>
+        </div>
+
+        <div class="filter-group">
+          <span class="filter-label">Location</span>
+          <select id="loc-filter" class="select" aria-label="Filter by location">
+            <option value="ALL">All US</option>
+            <option value="Remote">Remote US</option>
+            <option value="RELOC_100K">Relocation ($100k+ US)</option>
+            <option value="Texas">Texas</option>
+            <option value="San Antonio, TX">San Antonio, TX</option>
+          </select>
+        </div>
+
+        <div class="filter-group">
+          <span class="filter-label">Min Salary</span>
+          <select id="salary-filter" class="select" aria-label="Minimum disclosed salary">
+            <option value="0">Any</option>
+            <option value="80000">$80k+</option>
+            <option value="100000">$100k+</option>
+            <option value="120000">$120k+</option>
+            <option value="150000">$150k+</option>
+          </select>
+          <label class="toggle-pill" title="Keep postings without a disclosed salary band when filtering by minimum salary">
+            <input id="include-undisclosed-salary" type="checkbox" checked />
+            <span>Include undisclosed</span>
+          </label>
+        </div>
+
+        <div class="filter-group">
+          <span class="filter-label">Status</span>
+          <select id="status-filter" class="select" aria-label="Filter by saved/applied/hidden status">
+            <option value="ACTIVE">Active (Hide Dismissed)</option>
+            <option value="saved">Saved</option>
+            <option value="applied">Applied</option>
+            <option value="hidden">Hidden</option>
+            <option value="ALL">All (Incl. Hidden)</option>
+          </select>
+        </div>
+
+        <div class="filter-group range-wrap">
+          <span class="filter-label">Max Risk</span>
+          <input id="score-filter" type="range" min="0" max="100" value="100" aria-label="Maximum ghost score" />
+          <span id="score-val" class="range-val">100</span>
+        </div>
+
+        <input id="search-input" class="input input-search" type="search" placeholder="Search title, company, or skill (e.g. dbt, Snowflake)..." aria-label="Search postings" />
+        <input id="my-skills-input" class="input input-skills" type="text" placeholder="My skills: Python, SQL, Go, Pandas, scikit-learn..." aria-label="My skills comma-separated" title="Comma-separated skills persisted locally to score each job row" />
+        <div class="filter-group">
+          <span class="filter-label">Sort</span>
+          <select id="sort-select" class="select" aria-label="Sort postings">
+            <option value="ghost_score:desc">Risk: High → Low</option>
+            <option value="ghost_score:asc">Risk: Low → High</option>
+            <option value="days_open:asc">Freshest First</option>
+            <option value="days_open:desc">Oldest First</option>
+            <option value="annual_salary_mid:desc">Highest Salary</option>
+            <option value="skill_match:desc">Best Skill Match</option>
+          </select>
+        </div>
+        <button id="reset-btn" class="btn-reset" type="button">Reset</button>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th class="sortable" data-sort="company">Role / Company &#8693;</th>
+              <th class="sortable" data-sort="role_family">Track &#8693;</th>
+              <th>Location / Source</th>
+              <th class="sortable" data-sort="annual_salary_mid">Salary &#8693;</th>
+              <th class="sortable" data-sort="days_open">Age &#8693;</th>
+              <th class="sortable" data-sort="ghost_score">Ghost Score &#8693;</th>
+            </tr>
+          </thead>
+          <tbody id="job-tbody"></tbody>
+        </table>
+      </div>
+      <div id="pagination-bar" class="pagination-bar"></div>
+    </section>
+
+    <footer>
+      <span>ghostjob-radar · Public APIs only (Remotive, Arbeitnow, USAJobs, Greenhouse, Lever, Ashby)</span>
+      <span>Storage: DuckDB · Scoring: Deterministic + TF-IDF Cosine Similarity · Static Zero-Backend UI</span>
+    </footer>
+  </div>
+
+  <div id="chart-tooltip" class="tooltip" role="tooltip"></div>
+
+  <!-- data.js enables instant zero-CORS offline viewing via file://; falls back to fetch('./data.json') on HTTP -->
+  <script src="./data.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
