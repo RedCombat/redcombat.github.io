@@ -22,7 +22,7 @@
         </div>
         <div>
           <h1>ghostjob-radar</h1>
-          <p>CS &amp; Data Job Board with Ghost Risk Scoring, Repost Detection &amp; Skill Demand</p>
+          <p>First-Job CS &amp; Data Board — 0-Year Roles, Ghost Risk Scoring &amp; Skill Demand</p>
         </div>
       </div>
       <div class="topbar-meta">
@@ -62,21 +62,25 @@
     <section class="card picks-card" aria-label="Top 10 Picks">
       <div class="card-header">
         <div>
-          <h2 class="card-title">Top 10 Picks — Early-Career &amp; Low Ghost Risk (Max 1 per Company · Risk ≤ 35)</h2>
-          <p class="card-subtitle">Ranked by Entry/New Grad fit (or selected level) → ghost risk → freshness → mild boost for disclosed salary</p>
+          <h2 class="card-title">Top 10 Picks — First Job (0–1 yr) &amp; Low Ghost Risk (Max 1 per Company · Risk ≤ 35)</h2>
+          <p class="card-subtitle">Strictly 0–1 yr roles by default (excludes Interns, Co-ops, PhD, Sales Eng, &amp; 3+ yr requirements) · prioritizes immediate start → lowest risk → freshness</p>
         </div>
         <div class="picks-controls">
           <div id="picks-scope-group" class="segmented" role="group" aria-label="Top 10 role scope">
             <button class="picks-scope-btn active" data-scope="all">All Roles</button>
             <button class="picks-scope-btn" data-scope="data">Data Roles</button>
           </div>
+          <label class="toggle-pill" title="Allow Junior (1–2 yr) roles alongside First Job (0–1 yr) roles in Top 10">
+            <input id="picks-allow-junior" type="checkbox" />
+            <span>Allow 1–2 yrs</span>
+          </label>
           <label class="toggle-pill" title="Include Intern, Co-op, PhD, and Master's-only roles in Top 10">
             <input id="picks-include-interns" type="checkbox" />
             <span>Include Internships</span>
           </label>
-          <label class="toggle-pill" title="Include Senior, Staff, Principal, Lead, and Director roles in Top 10">
+          <label class="toggle-pill" title="Include Senior, Mid (3+ yr), Staff, Principal, Lead, and Director roles in Top 10">
             <input id="picks-include-senior" type="checkbox" />
-            <span>Include Senior</span>
+            <span>Include Senior / Mid</span>
           </label>
           <span id="picks-count" class="pill pill-live">Top 10</span>
         </div>
@@ -239,16 +243,31 @@
         <!-- Quick Track Pills (rendered dynamically from config/sources.yaml) -->
         <div id="track-pills-row" class="track-pills-row" role="group" aria-label="Role track filter"></div>
 
+        <!-- Quick Experience Level Pills (defaults to First Job 0–1 yr, All Levels 1 click away) -->
+        <div id="exp-pills-row" class="exp-pills-row" role="group" aria-label="Quick experience level filter">
+          <span class="filter-label">Experience</span>
+          <button type="button" class="exp-btn active" data-exp="First Job (0–1 yr)">0–1 yrs (First Job)</button>
+          <button type="button" class="exp-btn" data-exp="ENTRY_FRIENDLY">0–2 yrs (Entry-Friendly)</button>
+          <button type="button" class="exp-btn" data-exp="Junior (1–2 yr)">1–2 yrs (Junior)</button>
+          <button type="button" class="exp-btn" data-exp="Mid (3–4 yr)">3–4 yrs (Mid)</button>
+          <button type="button" class="exp-btn" data-exp="Senior (5+ yr)">5+ yrs (Senior)</button>
+          <button type="button" class="exp-btn" data-exp="Unspecified">Exp not listed</button>
+          <button type="button" class="exp-btn" data-exp="ALL">All Levels</button>
+        </div>
+
         <!-- Collapsible More Filters Drawer -->
         <div id="more-filters-drawer" class="more-filters-drawer" hidden>
           <div class="drawer-grid">
             <div class="filter-group drawer-item">
               <label for="level-filter" class="filter-label">Experience Level</label>
               <select id="level-filter" class="select" aria-label="Filter by experience level">
+                <option value="First Job (0–1 yr)" selected>0–1 yrs (First Job)</option>
+                <option value="ENTRY_FRIENDLY">0–2 yrs (Entry-Friendly)</option>
+                <option value="Junior (1–2 yr)">1–2 yrs (Junior)</option>
+                <option value="Mid (3–4 yr)">3–4 yrs (Mid)</option>
+                <option value="Senior (5+ yr)">5+ yrs (Senior)</option>
+                <option value="Unspecified">Exp not listed</option>
                 <option value="ALL">All Levels</option>
-                <option value="Entry / New Grad">Entry / New Grad</option>
-                <option value="Mid">Mid</option>
-                <option value="Senior">Senior</option>
               </select>
             </div>
 

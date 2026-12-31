@@ -32,6 +32,12 @@
     { id: "AE", label: "AE", short_label: "AE", color: "#fbbf24", group: "data", group_label: "Data & Analytics" },
   ];
 
+  const EXP_BUCKET_FIRST_JOB = "First Job (0–1 yr)";
+  const EXP_BUCKET_JUNIOR = "Junior (1–2 yr)";
+  const EXP_BUCKET_MID = "Mid (3–4 yr)";
+  const EXP_BUCKET_SENIOR = "Senior (5+ yr)";
+  const EXP_BUCKET_UNSPECIFIED = "Unspecified";
+
   const state = {
     data: null,
     citiesData: null,
@@ -49,8 +55,8 @@
     radiusIncludeRemote: false,
     role: "ALL",
 
-    // Secondary filters (More Filters drawer)
-    level: "ALL",
+    // Secondary filters (More Filters drawer + quick exp pill row)
+    level: EXP_BUCKET_FIRST_JOB,
     minSalary: 0,
     includeUndisclosedSalary: true,
     statusFilter: "ACTIVE", // "ACTIVE" | "saved" | "applied" | "hidden" | "ALL"
@@ -66,6 +72,7 @@
     expandedUid: null,
     skillMetric: "count", // "count" | "pct"
     picksScope: "all",    // "all" | "data"
+    picksAllowJunior: false,
     picksIncludeSenior: false,
     picksIncludeInterns: false,
     statuses: {},         // canonicalKey -> "saved" | "applied" | "hidden"
@@ -430,10 +437,37 @@
     return `<span class="tag-distance">${rounded === 0 ? "&lt;1 mi" : `${rounded.toLocaleString("en-US")} mi`}</span>`;
   }
 
-  function levelTag(level) {
-    const lv = level || "Mid";
-    const cls = lv === "Entry / New Grad" ? "tag-level tag-entry" : "tag-level";
-    return `<span class="${cls}">${escapeHtml(lv)}</span>`;
+  function jobExpBucket(job) {
+    return job.exp_bucket || EXP_BUCKET_UNSPECIFIED;
+  }
+
+  function expBadgeText(job) {
+    const eb = jobExpBucket(job);
+    const minY = job.min_years_exp;
+    if (eb === EXP_BUCKET_FIRST_JOB) return minY === 0 ? "0 yrs" : "0–1 yrs";
+    if (eb === EXP_BUCKET_JUNIOR) return minY === 2 ? "2+ yrs" : "1–2 yrs";
+    if (eb === EXP_BUCKET_MID) return minY != null && minY >= 3 ? `${minY}+ yrs` : "3–4 yrs";
+    if (eb === EXP_BUCKET_SENIOR) return minY != null && minY >= 5 ? `${minY}+ yrs` : "5+ yrs";
+    return "Exp not listed";
+  }
+
+  function levelTag(job) {
+    if (typeof job === "string") {
+      const cls = job === "Entry / New Grad" ? "tag-level tag-entry" : "tag-level";
+      return `<span class="${cls}">${escapeHtml(job)}</span>`;
+    }
+    const eb = jobExpBucket(job);
+    let cls = "tag-level tag-exp-unspec";
+    if (eb === EXP_BUCKET_FIRST_JOB) cls = "tag-level tag-exp-first";
+    else if (eb === EXP_BUCKET_JUNIOR) cls = "tag-level tag-exp-junior";
+    else if (eb === EXP_BUCKET_MID) cls = "tag-level tag-exp-mid";
+    else if (eb === EXP_BUCKET_SENIOR) cls = "tag-level tag-exp-senior";
+
+    const badge = `<span class="${cls}" title="${escapeHtml(eb)}${job.min_years_exp != null ? ` (parsed min ${job.min_years_exp} yr)` : ""}">${escapeHtml(expBadgeText(job))}</span>`;
+    const cohort = job.cohort_year
+      ? ` <span class="tag-level tag-cohort" title="${escapeHtml(job.cohort_year)} new-grad cohort">${escapeHtml(job.cohort_year)} Grad</span>`
+      : "";
+    return badge + cohort;
   }
 
   // ---------- Data Loading ----------
@@ -472,6 +506,15 @@
 
   // ---------- Filtering & Sorting ----------
 
+  function matchesExpFilter(job, filterValue) {
+    const eb = jobExpBucket(job);
+    if (filterValue === "ALL") return true;
+    if (filterValue === "ENTRY_FRIENDLY") {
+      return eb === EXP_BUCKET_FIRST_JOB || eb === EXP_BUCKET_JUNIOR;
+    }
+    return eb === filterValue;
+  }
+
   function getFilteredJobs() {
     const q = state.search.trim().toLowerCase();
     const radiusMiles = currentRadiusMiles();
@@ -480,7 +523,7 @@
 
     for (const job of state.data?.jobs || []) {
       if (state.role !== "ALL" && job.role_family !== state.role) continue;
-      if (state.level !== "ALL" && (job.experience_level || "Mid") !== state.level) continue;
+      if (!matchesExpFilter(job, state.level)) continue;
       if (Number(job.ghost_score) > state.maxScore) continue;
 
       const wm = job.work_mode || (job.is_remote ? "Remote" : "On-site");
@@ -529,6 +572,8 @@
           job.city_label || "",
           job.work_mode || "",
           job.experience_level || "",
+          job.exp_bucket || "",
+          job.cohort_year ? `${job.cohort_year} grad` : "",
           job.source || "",
           ...(job.skills || []),
         ]
@@ -576,7 +621,6 @@
 
   function countActiveSecondaryFilters() {
     let n = 0;
-    if (state.level !== "ALL") n++;
     if (state.maxScore < 100) n++;
     if (state.minSalary > 0 || !state.includeUndisclosedSalary) n++;
     if (state.statusFilter !== "ACTIVE") n++;
@@ -667,13 +711,22 @@
     });
   }
 
+  function syncExpFilterUI() {
+    const sel = el("level-filter");
+    if (sel) sel.value = state.level;
+    document.querySelectorAll(".exp-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.exp === state.level);
+    });
+  }
+
   function activeFilterLabel() {
     const parts = [];
     if (state.role !== "ALL") {
       const tr = state.trackMap[state.role];
       parts.push(tr ? tr.label : state.role);
     }
-    if (state.level !== "ALL") parts.push(state.level);
+    if (state.level === "ENTRY_FRIENDLY") parts.push("0–2 yrs");
+    else if (state.level !== "ALL") parts.push(state.level);
     if (state.whereMode === "REMOTE") {
       parts.push("Remote Only");
     } else if (state.whereMode === "HYBRID_ONSITE") {
@@ -922,17 +975,25 @@
   }
 
   function getTopPicks() {
-    // Prefer the selected Experience Level if user chose one in More Filters; otherwise default to Entry / New Grad -> Mid.
-    const preferredLevel = state.level !== "ALL" ? state.level : "Entry / New Grad";
-    const expRank = (lvl) => {
-      const lv = lvl || "Mid";
-      if (lv === preferredLevel) return 0;
-      if (lv === "Entry / New Grad") return 1;
-      if (lv === "Mid") return 2;
-      return 3;
+    // Strictly default to First Job (0–1 yr) unless optional toggles are checked.
+    // Still excludes Internships, Co-ops, PhD-only, Sales Engineers, and 3+ yr requirements unless toggled on.
+    const allowedBuckets = new Set([EXP_BUCKET_FIRST_JOB]);
+    if (state.picksAllowJunior) allowedBuckets.add(EXP_BUCKET_JUNIOR);
+    if (state.picksIncludeSenior) {
+      allowedBuckets.add(EXP_BUCKET_MID);
+      allowedBuckets.add(EXP_BUCKET_SENIOR);
+      allowedBuckets.add(EXP_BUCKET_UNSPECIFIED);
+    }
+
+    const bucketRank = (jb) => {
+      const eb = jobExpBucket(jb);
+      if (eb === EXP_BUCKET_FIRST_JOB) return 0;
+      if (eb === EXP_BUCKET_JUNIOR) return 1;
+      if (eb === EXP_BUCKET_MID) return 2;
+      if (eb === EXP_BUCKET_UNSPECIFIED) return 3;
+      return 4;
     };
 
-    const allowSenior = state.picksIncludeSenior || state.level === "Senior";
     const candidates = (state.data?.jobs || []).filter((job) => {
       if (getJobStatus(job) === "hidden") return false;
       if (Number(job.ghost_score) > 35) return false;
@@ -941,17 +1002,26 @@
       if (!state.picksIncludeInterns) {
         if (job.is_intern_or_phd || INTERN_PHD_RE.test(job.title || "")) return false;
       }
-      if (!allowSenior) {
-        if ((job.experience_level || "Mid") === "Senior") return false;
+      const eb = jobExpBucket(job);
+      if (!allowedBuckets.has(eb)) return false;
+      if (!state.picksIncludeSenior) {
+        if (job.min_years_exp != null && Number(job.min_years_exp) >= 3) return false;
+        if ((job.experience_level || "") === "Senior") return false;
         if (SENIOR_GUARD_RE.test(job.title || "")) return false;
       }
       return true;
     });
 
+    // Prioritize First Job (0–1 yr) -> actively hiring / immediate start (not 2027 cohort)
+    // -> lowest ghost_score -> freshest days_open -> mild boost for disclosed salary.
     candidates.sort((a, b) => {
-      const ea = expRank(a.experience_level);
-      const eb = expRank(b.experience_level);
-      if (ea !== eb) return ea - eb;
+      const ba = bucketRank(a);
+      const bb = bucketRank(b);
+      if (ba !== bb) return ba - bb;
+
+      const fa = a.cohort_year && Number(a.cohort_year) >= 2027 ? 1 : 0;
+      const fb = b.cohort_year && Number(b.cohort_year) >= 2027 ? 1 : 0;
+      if (fa !== fb) return fa - fb;
 
       if (Number(a.ghost_score) !== Number(b.ghost_score)) {
         return Number(a.ghost_score) - Number(b.ghost_score);
@@ -961,7 +1031,6 @@
         return (Number(a.days_open) || 0) - (Number(b.days_open) || 0);
       }
 
-      // Mild tie-breaker boost for any disclosed salary (no $100k cliff).
       const sa = a.has_disclosed_salary || a.annual_salary_mid ? 0 : 1;
       const sb = b.has_disclosed_salary || b.annual_salary_mid ? 0 : 1;
       return sa - sb;
@@ -985,7 +1054,7 @@
     el("picks-count").textContent = `${picks.length} Picks`;
     if (!picks.length) {
       grid.innerHTML =
-        '<div class="empty-state" style="grid-column:1/-1;">No matching low-risk picks yet. Try toggling "Include Senior" or switching to "All Roles".</div>';
+        '<div class="empty-state" style="grid-column:1/-1;">No matching 0–1 yr picks yet. Try toggling "Allow 1–2 yrs", "Include Internships", or switching to "All Roles".</div>';
       return;
     }
     grid.innerHTML = picks
@@ -999,7 +1068,7 @@
             <div class="pick-meta">
               <span>${escapeHtml(job.company)}</span>
               ${getTrackBadge(job.role_family)}
-              ${levelTag(job.experience_level)}
+              ${levelTag(job)}
               ${workModeTag(job)}
               ${job.city_label ? `<span class="dim">${escapeHtml(job.city_label)}</span>` : ""}
             </div>
@@ -1033,6 +1102,9 @@
       "title",
       "company",
       "role_family",
+      "exp_bucket",
+      "min_years_exp",
+      "cohort_year",
       "experience_level",
       "location",
       "city_label",
@@ -1057,6 +1129,9 @@
           j.title,
           j.company,
           j.role_family,
+          j.exp_bucket || EXP_BUCKET_UNSPECIFIED,
+          j.min_years_exp ?? "",
+          j.cohort_year || "",
           j.experience_level || "Mid",
           j.location,
           j.city_label || "",
@@ -1190,6 +1265,7 @@
                     <div class="skill-chips">${skillsHtml}</div>
                     <h4>Posting Metadata</h4>
                     <div class="meta-grid">
+                      <div><span class="lbl">Experience Bucket</span>${escapeHtml(jobExpBucket(job))}${job.min_years_exp != null ? ` (min ${job.min_years_exp} yr)` : ""}</div>
                       <div><span class="lbl">Source Feed</span>${escapeHtml(job.source)}</div>
                       <div><span class="lbl">Work Mode</span>${escapeHtml(job.work_mode || (job.is_remote ? "Remote" : "On-site"))}</div>
                       <div><span class="lbl">Primary Location</span>${escapeHtml(job.city_label || job.location)}</div>
@@ -1233,7 +1309,7 @@
           <tr class="job-row ${rowClass} ${isExpanded ? "expanded" : ""}" data-uid="${escapeHtml(job.job_uid)}">
             <td>
               <div class="job-title"><span class="chevron">&#9654;</span>${escapeHtml(job.title)}${matchBadge}</div>
-              <div class="job-sub">${escapeHtml(job.company)} · ${levelTag(job.experience_level)}${repostTag}</div>
+              <div class="job-sub">${escapeHtml(job.company)} · ${levelTag(job)}${repostTag}</div>
               <div class="status-actions">
                 <button type="button" class="act-pill ${jobStatus === "saved" ? "active-saved" : ""}" data-action="saved" data-uid="${escapeHtml(job.job_uid)}">${jobStatus === "saved" ? "★ Saved" : "Save"}</button>
                 <button type="button" class="act-pill ${jobStatus === "applied" ? "active-applied" : ""}" data-action="applied" data-uid="${escapeHtml(job.job_uid)}">${jobStatus === "applied" ? "✓ Applied" : "Applied"}</button>
@@ -1418,8 +1494,18 @@
       state.level = e.target.value;
       state.visibleLimit = PAGE_SIZE;
       state.expandedUid = null;
-      renderTopPicks();
+      syncExpFilterUI();
       renderAll();
+    });
+
+    document.querySelectorAll(".exp-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.level = btn.dataset.exp;
+        state.visibleLimit = PAGE_SIZE;
+        state.expandedUid = null;
+        syncExpFilterUI();
+        renderAll();
+      });
     });
 
     el("salary-filter").addEventListener("change", (e) => {
@@ -1470,7 +1556,7 @@
 
     el("reset-btn").addEventListener("click", () => {
       state.role = "ALL";
-      state.level = "ALL";
+      state.level = EXP_BUCKET_FIRST_JOB;
       state.whereMode = "ANYWHERE";
       state.radiusCityQuery = state.data?.default_location || "San Antonio, TX";
       state.radiusCenter = resolveGeoQuery(state.radiusCityQuery);
@@ -1485,18 +1571,24 @@
       state.sortDir = "asc";
       state.visibleLimit = PAGE_SIZE;
       state.expandedUid = null;
+      state.picksAllowJunior = false;
+      state.picksIncludeInterns = false;
+      state.picksIncludeSenior = false;
 
       el("search-input").value = "";
       el("where-mode").value = "ANYWHERE";
       el("radius-city-input").value = state.radiusCityQuery;
       el("radius-include-remote").checked = false;
-      el("level-filter").value = "ALL";
       el("salary-filter").value = "0";
       el("include-undisclosed-salary").checked = true;
       el("status-filter").value = "ACTIVE";
       el("sort-select").value = "ghost_score:asc";
       el("score-filter").value = "100";
       el("score-val").textContent = "100";
+      el("picks-allow-junior").checked = false;
+      el("picks-include-interns").checked = false;
+      el("picks-include-senior").checked = false;
+      syncExpFilterUI();
       renderTrackPills();
       renderRadiusUI();
       renderTopPicks();
@@ -1523,6 +1615,11 @@
         state.picksScope = btn.dataset.scope;
         renderTopPicks();
       });
+    });
+
+    el("picks-allow-junior").addEventListener("change", (e) => {
+      state.picksAllowJunior = Boolean(e.target.checked);
+      renderTopPicks();
     });
 
     el("picks-include-interns").addEventListener("change", (e) => {
@@ -1563,6 +1660,7 @@
       renderQualitySummary();
       renderSkillChart();
       bindControls();
+      syncExpFilterUI();
       renderAll();
     } catch (err) {
       document.querySelector(".container").innerHTML = `
