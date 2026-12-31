@@ -395,6 +395,68 @@ a:hover { text-decoration: underline; }
   border-color: rgba(167, 139, 250, 0.4);
 }
 
+.tag-elig-ok {
+  background: rgba(34, 197, 94, 0.16);
+  color: #86efac;
+  border-color: rgba(34, 197, 94, 0.42);
+}
+
+.tag-elig-warn {
+  background: rgba(245, 158, 11, 0.16);
+  color: #fcd34d;
+  border-color: rgba(245, 158, 11, 0.42);
+}
+
+.tag-elig-bad {
+  background: rgba(239, 68, 68, 0.16);
+  color: #fca5a5;
+  border-color: rgba(239, 68, 68, 0.42);
+}
+
+.toggle-pill-sub {
+  border-color: rgba(245, 158, 11, 0.42);
+  background: rgba(245, 158, 11, 0.08);
+  color: #fde68a;
+}
+
+.toggle-pill[hidden] {
+  display: none;
+}
+
+.elig-detail {
+  margin-bottom: 12px;
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  font-size: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.elig-detail.elig-ok {
+  border-color: rgba(34, 197, 94, 0.42);
+  background: rgba(34, 197, 94, 0.08);
+  color: #bbf7d0;
+}
+
+.elig-detail.elig-warn {
+  border-color: rgba(245, 158, 11, 0.42);
+  background: rgba(245, 158, 11, 0.08);
+  color: #fde68a;
+}
+
+.elig-detail.elig-bad {
+  border-color: rgba(239, 68, 68, 0.42);
+  background: rgba(239, 68, 68, 0.08);
+  color: #fecaca;
+}
+
+.elig-quote {
+  color: var(--text-muted);
+  font-style: italic;
+}
+
 .exp-pills-row {
   display: flex;
   flex-wrap: wrap;

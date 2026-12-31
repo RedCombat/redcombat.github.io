@@ -38,6 +38,11 @@
   const EXP_BUCKET_SENIOR = "Senior (5+ yr)";
   const EXP_BUCKET_UNSPECIFIED = "Unspecified";
 
+  const INTERN_ELIG_REQUIRES_ENROLLMENT = "Requires Enrollment";
+  const INTERN_ELIG_GRAD_ONLY = "Grad-Degree Only";
+  const INTERN_ELIG_RECENT_GRAD_OK = "Recent Grad OK";
+  const INTERN_ELIG_UNCLEAR = "Unclear (Check Posting)";
+
   const state = {
     data: null,
     citiesData: null,
@@ -75,6 +80,7 @@
     picksAllowJunior: false,
     picksIncludeSenior: false,
     picksIncludeInterns: false,
+    picksShowEnrollment: false,
     statuses: {},         // canonicalKey -> "saved" | "applied" | "hidden"
   };
 
@@ -467,7 +473,45 @@
     const cohort = job.cohort_year
       ? ` <span class="tag-level tag-cohort" title="${escapeHtml(job.cohort_year)} new-grad cohort">${escapeHtml(job.cohort_year)} Grad</span>`
       : "";
-    return badge + cohort;
+    return badge + cohort + internshipEligibilityTag(job);
+  }
+
+  function isInternshipJob(job) {
+    return Boolean(
+      job.is_internship ||
+        job.internship_eligibility ||
+        /\b(?:intern(?:ship)?|co-?op|apprentice(?:ship)?)\b/i.test(job.title || "")
+    );
+  }
+
+  function internshipEligibilityTag(job) {
+    if (!isInternshipJob(job)) return "";
+    const elig = job.internship_eligibility || INTERN_ELIG_UNCLEAR;
+    const reason = job.eligibility_reason || "";
+    const titleAttr = reason ? ` title="${escapeHtml(reason)}"` : "";
+    if (elig === INTERN_ELIG_RECENT_GRAD_OK) {
+      return ` <span class="tag-level tag-elig-ok"${titleAttr}>Recent Grad OK</span>`;
+    }
+    if (elig === INTERN_ELIG_GRAD_ONLY) {
+      return ` <span class="tag-level tag-elig-bad"${titleAttr}>Master&#39;s/PhD Only</span>`;
+    }
+    if (elig === INTERN_ELIG_REQUIRES_ENROLLMENT) {
+      return ` <span class="tag-level tag-elig-bad"${titleAttr}>Enrollment Required</span>`;
+    }
+    return ` <span class="tag-level tag-elig-warn"${titleAttr}>Check Eligibility</span>`;
+  }
+
+  function passesInternshipGate(job) {
+    if (!isInternshipJob(job)) return true;
+    if (!state.picksIncludeInterns) return false;
+    const elig = job.internship_eligibility || INTERN_ELIG_UNCLEAR;
+    if (
+      !state.picksShowEnrollment &&
+      (elig === INTERN_ELIG_REQUIRES_ENROLLMENT || elig === INTERN_ELIG_GRAD_ONLY)
+    ) {
+      return false;
+    }
+    return true;
   }
 
   // ---------- Data Loading ----------
@@ -524,6 +568,7 @@
     for (const job of state.data?.jobs || []) {
       if (state.role !== "ALL" && job.role_family !== state.role) continue;
       if (!matchesExpFilter(job, state.level)) continue;
+      if (!passesInternshipGate(job)) continue;
       if (Number(job.ghost_score) > state.maxScore) continue;
 
       const wm = job.work_mode || (job.is_remote ? "Remote" : "On-site");
@@ -574,6 +619,8 @@
           job.experience_level || "",
           job.exp_bucket || "",
           job.cohort_year ? `${job.cohort_year} grad` : "",
+          job.internship_eligibility || "",
+          job.eligibility_reason || "",
           job.source || "",
           ...(job.skills || []),
         ]
@@ -999,8 +1046,15 @@
       if (Number(job.ghost_score) > 35) return false;
       if (state.picksScope === "data" && !state.dataRoleIds.has(job.role_family)) return false;
       if (SALES_ENG_RE.test(job.title || "") || job.is_sales_eng) return false;
+      if (!passesInternshipGate(job)) return false;
       if (!state.picksIncludeInterns) {
         if (job.is_intern_or_phd || INTERN_PHD_RE.test(job.title || "")) return false;
+      } else if (!state.picksShowEnrollment) {
+        if (
+          /\b(?:ph\.?d\.?|doctorate|masters[\s-]only|m\.?s\.?[\s-]only)\b/i.test(job.title || "")
+        ) {
+          return false;
+        }
       }
       const eb = jobExpBucket(job);
       if (!allowedBuckets.has(eb)) return false;
@@ -1105,6 +1159,8 @@
       "exp_bucket",
       "min_years_exp",
       "cohort_year",
+      "internship_eligibility",
+      "eligibility_reason",
       "experience_level",
       "location",
       "city_label",
@@ -1132,6 +1188,8 @@
           j.exp_bucket || EXP_BUCKET_UNSPECIFIED,
           j.min_years_exp ?? "",
           j.cohort_year || "",
+          j.internship_eligibility || "",
+          j.eligibility_reason || "",
           j.experience_level || "Mid",
           j.location,
           j.city_label || "",
@@ -1251,12 +1309,27 @@
               ? `<div><span class="lbl">Distance from ${escapeHtml(state.radiusCenter.label)}</span><span class="mono">${Math.round(dist).toLocaleString("en-US")} mi</span></div>`
               : "";
 
+          const eligDetailHtml = isInternshipJob(job)
+            ? `<div class="elig-detail ${
+                job.internship_eligibility === INTERN_ELIG_RECENT_GRAD_OK
+                  ? "elig-ok"
+                  : job.internship_eligibility === INTERN_ELIG_REQUIRES_ENROLLMENT ||
+                    job.internship_eligibility === INTERN_ELIG_GRAD_ONLY
+                  ? "elig-bad"
+                  : "elig-warn"
+              }">
+                 <strong>Internship Eligibility (${escapeHtml(job.internship_eligibility || INTERN_ELIG_UNCLEAR)}):</strong>
+                 <span class="elig-quote">${escapeHtml(job.eligibility_reason || "No clear enrollment or degree requirement phrase found.")}</span>
+               </div>`
+            : "";
+
           detailRow = `
             <tr class="detail-row">
               <td colspan="6">
                 <div class="detail-panel">
                   <div class="detail-section">
                     <h4>Ghost &amp; Scam Risk Breakdown (${job.ghost_score}/100 · ${escapeHtml(job.risk_tier)})</h4>
+                    ${eligDetailHtml}
                     ${coStatsHtml}
                     ${reasonsHtml}
                   </div>
@@ -1573,6 +1646,7 @@
       state.expandedUid = null;
       state.picksAllowJunior = false;
       state.picksIncludeInterns = false;
+      state.picksShowEnrollment = false;
       state.picksIncludeSenior = false;
 
       el("search-input").value = "";
@@ -1587,6 +1661,8 @@
       el("score-val").textContent = "100";
       el("picks-allow-junior").checked = false;
       el("picks-include-interns").checked = false;
+      el("picks-show-enrollment").checked = false;
+      el("show-enrollment-wrap").hidden = true;
       el("picks-include-senior").checked = false;
       syncExpFilterUI();
       renderTrackPills();
@@ -1624,7 +1700,23 @@
 
     el("picks-include-interns").addEventListener("change", (e) => {
       state.picksIncludeInterns = Boolean(e.target.checked);
+      const subWrap = el("show-enrollment-wrap");
+      if (subWrap) subWrap.hidden = !state.picksIncludeInterns;
+      if (!state.picksIncludeInterns) {
+        state.picksShowEnrollment = false;
+        const subChk = el("picks-show-enrollment");
+        if (subChk) subChk.checked = false;
+      }
+      state.visibleLimit = PAGE_SIZE;
       renderTopPicks();
+      renderAll();
+    });
+
+    el("picks-show-enrollment").addEventListener("change", (e) => {
+      state.picksShowEnrollment = Boolean(e.target.checked);
+      state.visibleLimit = PAGE_SIZE;
+      renderTopPicks();
+      renderAll();
     });
 
     el("picks-include-senior").addEventListener("change", (e) => {
