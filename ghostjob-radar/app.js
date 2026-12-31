@@ -21,25 +21,51 @@
   };
 
   const PAGE_SIZE = 100;
+  const RADIUS_STOPS = [10, 25, 50, 100, 250, 500, Infinity];
+  const EARTH_RADIUS_MILES = 3958.8;
+
+  const DEFAULT_TRACKS = [
+    { id: "CS", label: "CS / SWE", short_label: "CS", color: "#f472b6", group: "engineering", group_label: "Software & Systems" },
+    { id: "DA", label: "DA", short_label: "DA", color: "#38bdf8", group: "data", group_label: "Data & Analytics" },
+    { id: "DE", label: "DE", short_label: "DE", color: "#34d399", group: "data", group_label: "Data & Analytics" },
+    { id: "DS", label: "DS", short_label: "DS", color: "#a78bfa", group: "data", group_label: "Data & Analytics" },
+    { id: "AE", label: "AE", short_label: "AE", color: "#fbbf24", group: "data", group_label: "Data & Analytics" },
+  ];
 
   const state = {
     data: null,
+    citiesData: null,
+    cityIndex: null,
+    tracks: DEFAULT_TRACKS,
+    trackMap: {},
+    dataRoleIds: new Set(["DA", "DE", "DS", "AE"]),
+
+    // Primary search controls
+    search: "",
+    whereMode: "ANYWHERE", // "ANYWHERE" | "REMOTE" | "RADIUS" | "HYBRID_ONSITE"
+    radiusCityQuery: "San Antonio, TX",
+    radiusCenter: null,    // { lat, lon, label } | null
+    radiusIndex: 2,        // index into RADIUS_STOPS -> 50 mi default
+    radiusIncludeRemote: false,
     role: "ALL",
+
+    // Secondary filters (More Filters drawer)
     level: "ALL",
-    location: "ALL",
     minSalary: 0,
     includeUndisclosedSalary: true,
     statusFilter: "ACTIVE", // "ACTIVE" | "saved" | "applied" | "hidden" | "ALL"
     maxScore: 100,
-    search: "",
     mySkillsRaw: "",
-    mySkills: [],         // normalized user skill labels
+    mySkills: [],
     sortBy: "ghost_score",
-    sortDir: "desc",
+    sortDir: "asc",
+    drawerOpen: false,
+
+    // Table & widget state
     visibleLimit: PAGE_SIZE,
     expandedUid: null,
     skillMetric: "count", // "count" | "pct"
-    picksScope: "all",    // "all" (All CS Roles) | "data" (DA/DE/DS/AE)
+    picksScope: "all",    // "all" | "data"
     picksIncludeSenior: false,
     picksIncludeInterns: false,
     statuses: {},         // canonicalKey -> "saved" | "applied" | "hidden"
@@ -48,7 +74,194 @@
   const SENIOR_GUARD_RE = /\b(?:staff|principal|lead|director|senior|sr\.?|vp|head\s+of|manager)\b/i;
   const INTERN_PHD_RE = /\b(?:ph\.?d\.?|doctorate|intern(?:ship)?|co-?op|masters[\s-]only|m\.?s\.?[\s-]only)\b/i;
   const SALES_ENG_RE = /\b(?:sales|account)\s+engineer\b/i;
-  const DATA_ROLES = new Set(["DA", "DE", "DS", "AE"]);
+
+  const TIER_META = [
+    { key: "Low", label: "Low (0–24)", color: "#22c55e" },
+    { key: "Moderate", label: "Moderate", color: "#f59e0b" },
+    { key: "Elevated", label: "Elevated", color: "#f97316" },
+    { key: "High", label: "High (75+)", color: "#ef4444" },
+  ];
+
+  const el = (id) => document.getElementById(id);
+
+  function escapeHtml(str) {
+    return String(str ?? "")
+      .replaceAll("&", "&amp;")
+      .replaceAll("<", "&lt;")
+      .replaceAll(">", "&gt;")
+      .replaceAll('"', "&quot;")
+      .replaceAll("'", "&#039;");
+  }
+
+  function hexToRgba(hex, alpha) {
+    const clean = String(hex || "#38bdf8").replace("#", "");
+    if (clean.length !== 6) return `rgba(56, 189, 248, ${alpha})`;
+    const r = parseInt(clean.slice(0, 2), 16);
+    const g = parseInt(clean.slice(2, 4), 16);
+    const b = parseInt(clean.slice(4, 6), 16);
+    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+  }
+
+  // ---------- Offline City/State/ZIP Lookup + Haversine Distance ----------
+
+  function normalizeGeoToken(str) {
+    return String(str || "")
+      .trim()
+      .toLowerCase()
+      .replace(/\s+/g, " ")
+      .replace(/^[ ,.-]+|[ ,.-]+$/g, "");
+  }
+
+  function buildCityIndex(raw) {
+    const idx = {
+      cities: [],
+      byCityState: new Map(),
+      byCityOnly: new Map(),
+      byStateAbbr: new Map(),
+      stateNameToAbbr: new Map(),
+      aliases: new Map(),
+      zipPrefixes: raw?.zip_prefixes || {},
+    };
+
+    const states = raw?.states || {};
+    Object.entries(states).forEach(([abbr, info]) => {
+      const ab = abbr.toUpperCase();
+      const entry = { lat: Number(info.lat), lon: Number(info.lon), label: info.name };
+      idx.byStateAbbr.set(ab, entry);
+      idx.stateNameToAbbr.set(normalizeGeoToken(info.name), ab);
+    });
+
+    (raw?.cities || []).forEach((c) => {
+      const st = String(c.state || "").toUpperCase();
+      const label = `${c.name}, ${st}`;
+      const entry = { lat: Number(c.lat), lon: Number(c.lon), label, name: c.name, state: st };
+      idx.cities.push(entry);
+      idx.byCityState.set(`${normalizeGeoToken(c.name)}|${st}`, entry);
+      if (!idx.byCityOnly.has(normalizeGeoToken(c.name))) {
+        idx.byCityOnly.set(normalizeGeoToken(c.name), entry);
+      }
+    });
+
+    Object.entries(raw?.aliases || {}).forEach(([alias, target]) => {
+      const hit = resolveGeoQuery(target, idx);
+      if (hit) idx.aliases.set(normalizeGeoToken(alias), hit);
+    });
+
+    return idx;
+  }
+
+  function resolveStateAbbr(tok, idx) {
+    const cleaned = normalizeGeoToken(tok).replaceAll(".", "");
+    if (!cleaned) return null;
+    const up = cleaned.toUpperCase();
+    if (idx.byStateAbbr.has(up)) return up;
+    if (idx.stateNameToAbbr.has(cleaned)) return idx.stateNameToAbbr.get(cleaned);
+    if (cleaned === "dc") return "DC";
+    return null;
+  }
+
+  function resolveGeoQuery(query, idx = state.cityIndex) {
+    if (!idx) return null;
+    const raw = String(query || "").trim();
+    if (!raw) return null;
+
+    if (/^\d{5}$/.test(raw)) {
+      const pref = raw.slice(0, 3);
+      const hit = idx.zipPrefixes[pref];
+      if (hit) return { lat: Number(hit[0]), lon: Number(hit[1]), label: `${hit[2]} (${raw})` };
+      return null;
+    }
+
+    const n = normalizeGeoToken(raw);
+    if (idx.aliases.has(n)) return idx.aliases.get(n);
+
+    const parts = raw.split(",").map((s) => s.trim()).filter(Boolean);
+    if (parts.length >= 2) {
+      const cTok = normalizeGeoToken(parts[0]);
+      const st = resolveStateAbbr(parts[1], idx);
+      if (st && idx.byCityState.has(`${cTok}|${st}`)) return idx.byCityState.get(`${cTok}|${st}`);
+      if (idx.aliases.has(cTok)) return idx.aliases.get(cTok);
+      if (st && idx.byStateAbbr.has(st)) return idx.byStateAbbr.get(st);
+    }
+
+    if (idx.byCityOnly.has(n)) return idx.byCityOnly.get(n);
+    const st = resolveStateAbbr(n, idx);
+    if (st && idx.byStateAbbr.has(st)) return idx.byStateAbbr.get(st);
+    return null;
+  }
+
+  function suggestCities(query, limit = 8) {
+    const idx = state.cityIndex;
+    if (!idx) return [];
+    const q = normalizeGeoToken(query);
+    if (!q) {
+      return [
+        "San Antonio, TX",
+        "Austin, TX",
+        "Dallas, TX",
+        "Houston, TX",
+        "San Francisco, CA",
+        "Seattle, WA",
+        "New York, NY",
+        "Boston, MA",
+      ]
+        .map((lbl) => resolveGeoQuery(lbl, idx))
+        .filter(Boolean);
+    }
+
+    if (/^\d{3,5}$/.test(q)) {
+      const pref = q.slice(0, 3);
+      const hit = idx.zipPrefixes[pref];
+      return hit ? [{ lat: Number(hit[0]), lon: Number(hit[1]), label: `${hit[2]}`, sub: `ZIP ${pref}xx` }] : [];
+    }
+
+    const starts = [];
+    const contains = [];
+    for (const c of idx.cities) {
+      const low = c.label.toLowerCase();
+      if (low.startsWith(q) || c.name.toLowerCase().startsWith(q)) {
+        starts.push(c);
+      } else if (low.includes(q)) {
+        contains.push(c);
+      }
+      if (starts.length >= limit) break;
+    }
+    return [...starts, ...contains].slice(0, limit);
+  }
+
+  function haversineMiles(lat1, lon1, lat2, lon2) {
+    const toRad = (deg) => (deg * Math.PI) / 180;
+    const dLat = toRad(lat2 - lat1);
+    const dLon = toRad(lon2 - lon1);
+    const a =
+      Math.sin(dLat / 2) ** 2 +
+      Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+    return 2 * EARTH_RADIUS_MILES * Math.asin(Math.min(1, Math.sqrt(a)));
+  }
+
+  function jobDistanceMiles(job, center) {
+    if (!center || center.lat == null || center.lon == null) return null;
+    if (Array.isArray(job.geo_points) && job.geo_points.length > 0) {
+      let minDist = Infinity;
+      for (const pt of job.geo_points) {
+        const d = haversineMiles(center.lat, center.lon, pt[0], pt[1]);
+        if (d < minDist) minDist = d;
+      }
+      return Number.isFinite(minDist) ? minDist : null;
+    }
+    if (job.lat == null || job.lon == null) return null;
+    return haversineMiles(center.lat, center.lon, Number(job.lat), Number(job.lon));
+  }
+
+  function currentRadiusMiles() {
+    return RADIUS_STOPS[state.radiusIndex] ?? Infinity;
+  }
+
+  function formatRadiusLabel(miles) {
+    return Number.isFinite(miles) ? `${miles} mi` : "Anywhere";
+  }
+
+  // ---------- Local Storage (Skills + Saved/Applied/Hidden) ----------
 
   function parseMySkills(raw) {
     const seen = new Set();
@@ -100,24 +313,6 @@
     return { matched, total, ratio: matched / total };
   }
 
-  function formatAge(days) {
-    const d = Number(days) || 0;
-    if (d >= 365) {
-      const yrs = Math.floor(d / 365);
-      return `<span class="age-zombie" title="Open for ${d.toLocaleString("en-US")} days">${yrs}y+ open</span>`;
-    }
-    return `${d}d`;
-  }
-
-  function formatAgePlain(days) {
-    const d = Number(days) || 0;
-    if (d >= 365) {
-      const yrs = Math.floor(d / 365);
-      return `${d.toLocaleString("en-US")}d (${yrs}y+ open)`;
-    }
-    return `${d}d`;
-  }
-
   function loadStatuses() {
     try {
       const raw = localStorage.getItem(STATUS_STORAGE_KEY);
@@ -153,28 +348,24 @@
     saveStatuses();
   }
 
-  const ROLE_COLORS = {
-    DA: "#38bdf8",
-    DE: "#34d399",
-    DS: "#a78bfa",
-  };
+  // ---------- Formatters ----------
 
-  const TIER_META = [
-    { key: "Low", label: "Low (0–24)", color: "#22c55e" },
-    { key: "Moderate", label: "Moderate", color: "#f59e0b" },
-    { key: "Elevated", label: "Elevated", color: "#f97316" },
-    { key: "High", label: "High (75+)", color: "#ef4444" },
-  ];
+  function formatAge(days) {
+    const d = Number(days) || 0;
+    if (d >= 365) {
+      const yrs = Math.floor(d / 365);
+      return `<span class="age-zombie" title="Open for ${d.toLocaleString("en-US")} days">${yrs}y+ open</span>`;
+    }
+    return `${d}d`;
+  }
 
-  const el = (id) => document.getElementById(id);
-
-  function escapeHtml(str) {
-    return String(str ?? "")
-      .replaceAll("&", "&amp;")
-      .replaceAll("<", "&lt;")
-      .replaceAll(">", "&gt;")
-      .replaceAll('"', "&quot;")
-      .replaceAll("'", "&#039;");
+  function formatAgePlain(days) {
+    const d = Number(days) || 0;
+    if (d >= 365) {
+      const yrs = Math.floor(d / 365);
+      return `${d.toLocaleString("en-US")}d (${yrs}y+ open)`;
+    }
+    return `${d}d`;
   }
 
   function formatMoney(val) {
@@ -219,52 +410,115 @@
     return d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
   }
 
+  function getTrackBadge(roleId) {
+    const t = state.trackMap[roleId] || { id: roleId, label: roleId, short_label: roleId, color: "#94a3b8" };
+    const bg = hexToRgba(t.color, 0.14);
+    const bd = hexToRgba(t.color, 0.38);
+    return `<span class="badge-role" style="background:${bg};color:${escapeHtml(t.color)};border:1px solid ${bd};">${escapeHtml(t.short_label || t.id)}</span>`;
+  }
+
+  function workModeTag(job) {
+    const wm = job.work_mode || (job.is_remote ? "Remote" : "On-site");
+    if (wm === "Remote") return '<span class="tag-remote">Remote</span>';
+    if (wm === "Hybrid") return '<span class="tag-hybrid">Hybrid</span>';
+    return '<span class="tag-onsite">On-site</span>';
+  }
+
+  function distanceTag(distMiles) {
+    if (distMiles === null || distMiles === undefined || !Number.isFinite(distMiles)) return "";
+    const rounded = distMiles < 10 ? Math.round(distMiles) : Math.round(distMiles);
+    return `<span class="tag-distance">${rounded === 0 ? "&lt;1 mi" : `${rounded.toLocaleString("en-US")} mi`}</span>`;
+  }
+
+  function levelTag(level) {
+    const lv = level || "Mid";
+    const cls = lv === "Entry / New Grad" ? "tag-level tag-entry" : "tag-level";
+    return `<span class="${cls}">${escapeHtml(lv)}</span>`;
+  }
+
+  // ---------- Data Loading ----------
+
   async function loadData() {
-    if (window.GHOSTJOB_DATA) {
-      return window.GHOSTJOB_DATA;
-    }
+    if (window.GHOSTJOB_DATA) return window.GHOSTJOB_DATA;
     const resp = await fetch("./data.json", { cache: "no-store" });
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     return resp.json();
   }
 
+  async function loadCitiesData() {
+    if (window.US_CITIES) return window.US_CITIES;
+    const resp = await fetch("./us_cities.json", { cache: "no-store" });
+    if (!resp.ok) return { default_location: "San Antonio, TX", cities: [], aliases: {}, states: {}, zip_prefixes: {} };
+    return resp.json();
+  }
+
+  function initTracks() {
+    const tracks = Array.isArray(state.data?.tracks) && state.data.tracks.length
+      ? state.data.tracks
+      : DEFAULT_TRACKS;
+    state.tracks = tracks;
+    state.trackMap = {};
+    state.dataRoleIds = new Set();
+    tracks.forEach((t) => {
+      state.trackMap[t.id] = t;
+      if ((t.group || "").toLowerCase() === "data") {
+        state.dataRoleIds.add(t.id);
+      }
+    });
+    if (state.dataRoleIds.size === 0) {
+      tracks.forEach((t) => state.dataRoleIds.add(t.id));
+    }
+  }
+
+  // ---------- Filtering & Sorting ----------
+
   function getFilteredJobs() {
     const q = state.search.trim().toLowerCase();
-    const list = (state.data?.jobs || []).filter((job) => {
-      if (state.role !== "ALL" && job.role_family !== state.role) return false;
-      if (state.level !== "ALL" && (job.experience_level || "Mid") !== state.level) return false;
-      if (job.ghost_score > state.maxScore) return false;
+    const radiusMiles = currentRadiusMiles();
+    const useRadius = state.whereMode === "RADIUS" && state.radiusCenter !== null;
+    const results = [];
+
+    for (const job of state.data?.jobs || []) {
+      if (state.role !== "ALL" && job.role_family !== state.role) continue;
+      if (state.level !== "ALL" && (job.experience_level || "Mid") !== state.level) continue;
+      if (Number(job.ghost_score) > state.maxScore) continue;
+
+      const wm = job.work_mode || (job.is_remote ? "Remote" : "On-site");
+      let dist = null;
+
+      if (state.whereMode === "REMOTE") {
+        if (wm !== "Remote" && !job.is_remote) continue;
+      } else if (state.whereMode === "HYBRID_ONSITE") {
+        if (wm === "Remote") continue;
+      } else if (state.whereMode === "RADIUS" && state.radiusCenter) {
+        dist = jobDistanceMiles(job, state.radiusCenter);
+        if (Number.isFinite(radiusMiles)) {
+          const isRemoteJob = wm === "Remote" || Boolean(job.is_remote);
+          const withinRadius = dist !== null && dist <= radiusMiles;
+          if (!withinRadius && !(state.radiusIncludeRemote && isRemoteJob)) {
+            continue;
+          }
+        }
+      }
 
       const salMax = job.annual_salary_max ?? job.annual_salary_mid;
       const hasSal = salMax !== null && salMax !== undefined && Number(salMax) > 0;
-
-      if (state.location === "RELOC_100K") {
-        if (job.location_bucket !== "US Relocation") return false;
-        if (hasSal) {
-          if (Number(salMax) < 100000) return false;
-        } else if (!state.includeUndisclosedSalary) {
-          return false;
-        }
-      } else if (state.location !== "ALL" && job.location_bucket !== state.location) {
-        return false;
-      }
-
       if (state.minSalary > 0) {
         if (hasSal) {
-          if (Number(salMax) < state.minSalary) return false;
+          if (Number(salMax) < state.minSalary) continue;
         } else if (!state.includeUndisclosedSalary) {
-          return false;
+          continue;
         }
       }
 
       const st = getJobStatus(job);
-      if (state.statusFilter === "ACTIVE" && st === "hidden") return false;
+      if (state.statusFilter === "ACTIVE" && st === "hidden") continue;
       if (
         state.statusFilter !== "ACTIVE" &&
         state.statusFilter !== "ALL" &&
         st !== state.statusFilter
       ) {
-        return false;
+        continue;
       }
 
       if (q) {
@@ -272,20 +526,32 @@
           job.title,
           job.company,
           job.location,
-          job.experience_level,
-          job.source,
+          job.city_label || "",
+          job.work_mode || "",
+          job.experience_level || "",
+          job.source || "",
           ...(job.skills || []),
         ]
           .join(" ")
           .toLowerCase();
-        if (!hay.includes(q)) return false;
+        if (!hay.includes(q)) continue;
       }
-      return true;
-    });
+
+      results.push({ job, dist });
+    }
 
     const dir = state.sortDir === "asc" ? 1 : -1;
-    list.sort((a, b) => {
+    results.sort((ea, eb) => {
+      const a = ea.job;
+      const b = eb.job;
       const k = state.sortBy;
+      if (k === "distance") {
+        const da = ea.dist ?? Infinity;
+        const db = eb.dist ?? Infinity;
+        if (da !== db) return (da - db) * dir;
+        if (a.ghost_score !== b.ghost_score) return a.ghost_score - b.ghost_score;
+        return (Number(a.days_open) || 0) - (Number(b.days_open) || 0);
+      }
       if (k === "skill_match") {
         const ma = computeSkillMatch(a).matched;
         const mb = computeSkillMatch(b).matched;
@@ -304,8 +570,33 @@
       }
       return ((Number(va) || 0) - (Number(vb) || 0)) * dir;
     });
-    return list;
+
+    return results;
   }
+
+  function countActiveSecondaryFilters() {
+    let n = 0;
+    if (state.level !== "ALL") n++;
+    if (state.maxScore < 100) n++;
+    if (state.minSalary > 0 || !state.includeUndisclosedSalary) n++;
+    if (state.statusFilter !== "ACTIVE") n++;
+    if (state.mySkills.length > 0) n++;
+    return n;
+  }
+
+  function updateMoreFiltersBadge() {
+    const count = countActiveSecondaryFilters();
+    const badge = el("more-filters-badge");
+    if (!badge) return;
+    if (count > 0) {
+      badge.textContent = String(count);
+      badge.hidden = false;
+    } else {
+      badge.hidden = true;
+    }
+  }
+
+  // ---------- Rendering ----------
 
   function renderHeader() {
     const mode = (state.data.mode || "demo").toLowerCase();
@@ -332,14 +623,71 @@
     }
   }
 
+  function renderTrackPills() {
+    const container = el("track-pills-row");
+    if (!container) return;
+
+    const groups = [];
+    const seen = new Map();
+    state.tracks.forEach((t) => {
+      const gKey = t.group || "other";
+      if (!seen.has(gKey)) {
+        const grp = { key: gKey, label: t.group_label || gKey, items: [] };
+        seen.set(gKey, grp);
+        groups.push(grp);
+      }
+      seen.get(gKey).items.push(t);
+    });
+
+    const parts = [
+      `<button class="role-btn ${state.role === "ALL" ? "active" : ""}" data-role="ALL" style="--track-color:#38bdf8;">All</button>`,
+    ];
+
+    groups.forEach((grp) => {
+      parts.push('<span class="track-divider" aria-hidden="true"></span>');
+      const pills = grp.items
+        .map(
+          (t) =>
+            `<button class="role-btn ${state.role === t.id ? "active" : ""}" data-role="${escapeHtml(t.id)}" style="--track-color:${escapeHtml(t.color)};">${escapeHtml(t.label)}</button>`
+        )
+        .join("");
+      parts.push(`<div class="track-group">${pills}</div>`);
+    });
+
+    container.innerHTML = parts.join("");
+    container.querySelectorAll(".role-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        container.querySelectorAll(".role-btn").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        state.role = btn.dataset.role;
+        state.visibleLimit = PAGE_SIZE;
+        state.expandedUid = null;
+        renderAll();
+      });
+    });
+  }
+
   function activeFilterLabel() {
     const parts = [];
-    if (state.role !== "ALL") parts.push(state.role === "CS" ? "CS/SWE" : state.role);
+    if (state.role !== "ALL") {
+      const tr = state.trackMap[state.role];
+      parts.push(tr ? tr.label : state.role);
+    }
     if (state.level !== "ALL") parts.push(state.level);
-    if (state.location === "RELOC_100K") parts.push("Reloc $100k+");
-    else if (state.location !== "ALL") parts.push(state.location);
+    if (state.whereMode === "REMOTE") {
+      parts.push("Remote Only");
+    } else if (state.whereMode === "HYBRID_ONSITE") {
+      parts.push("Hybrid / On-site");
+    } else if (state.whereMode === "RADIUS" && state.radiusCenter) {
+      const r = currentRadiusMiles();
+      parts.push(
+        Number.isFinite(r)
+          ? `≤${r} mi of ${state.radiusCenter.label}`
+          : `All US (from ${state.radiusCenter.label})`
+      );
+    }
     if (state.minSalary > 0) parts.push(`≥$${Math.round(state.minSalary / 1000)}k`);
-    if (state.maxScore < 100) parts.push(`≤${state.maxScore}`);
+    if (state.maxScore < 100) parts.push(`Risk ≤${state.maxScore}`);
     if (state.statusFilter === "saved") parts.push("Saved");
     if (state.statusFilter === "applied") parts.push("Applied");
     if (state.statusFilter === "hidden") parts.push("Hidden");
@@ -359,26 +707,27 @@
     el("status-summary").textContent = `Saved: ${saved} · Applied: ${applied} · Hidden: ${hidden}`;
   }
 
-  function renderKPIs(filtered) {
+  function renderKPIs(filteredEntries) {
+    const jobs = filteredEntries.map((e) => e.job);
     const allCount = state.data.jobs.length;
-    const count = filtered.length;
+    const count = jobs.length;
     const scopeText = activeFilterLabel();
-    const freshLow = filtered.filter((j) => j.days_open < 14 && j.ghost_score <= 24).length;
+    const freshLow = jobs.filter((j) => j.days_open < 14 && j.ghost_score <= 24).length;
     const freshPct = count ? ((freshLow / count) * 100).toFixed(1) : "0.0";
     const avgScore = count
-      ? (filtered.reduce((s, j) => s + Number(j.ghost_score || 0), 0) / count).toFixed(1)
+      ? (jobs.reduce((s, j) => s + Number(j.ghost_score || 0), 0) / count).toFixed(1)
       : "0.0";
-    const salaries = filtered
+    const salaries = jobs
       .map((j) => j.annual_salary_mid)
       .filter((v) => v !== null && v !== undefined && v > 0);
     const medSal = median(salaries);
 
-    el("kpi-total").textContent = count;
+    el("kpi-total").textContent = count.toLocaleString("en-US");
     el("kpi-total-sub").textContent =
-      count === allCount ? `All ${allCount} active roles` : `${scopeText} (of ${allCount})`;
+      count === allCount ? `All ${allCount.toLocaleString("en-US")} active roles` : `${scopeText} (of ${allCount.toLocaleString("en-US")})`;
 
     el("kpi-fresh").textContent = `${freshPct}%`;
-    el("kpi-fresh-sub").textContent = `${freshLow} of ${count} postings (<14d & low risk)`;
+    el("kpi-fresh-sub").textContent = `${freshLow.toLocaleString("en-US")} of ${count.toLocaleString("en-US")} postings (<14d & low risk)`;
     el("kpi-fresh-bar").style.width = `${Math.min(100, Number(freshPct))}%`;
 
     el("kpi-score").textContent = avgScore;
@@ -395,16 +744,16 @@
     scoreBar.style.background = scoreColor(Number(avgScore));
 
     el("kpi-salary").textContent = medSal ? formatMoney(medSal) : "—";
-    el("kpi-salary-sub").textContent = `${salaries.length} of ${count} disclosed (${scopeText})`;
+    el("kpi-salary-sub").textContent = `${salaries.length.toLocaleString("en-US")} of ${count.toLocaleString("en-US")} disclosed (${scopeText})`;
   }
 
-  function renderTierBreakdown(filtered) {
+  function renderTierBreakdown(filteredEntries) {
     const container = el("tier-breakdown");
     const counts = { Low: 0, Moderate: 0, Elevated: 0, High: 0 };
-    filtered.forEach((j) => {
-      counts[j.risk_tier] = (counts[j.risk_tier] || 0) + 1;
+    filteredEntries.forEach(({ job }) => {
+      counts[job.risk_tier] = (counts[job.risk_tier] || 0) + 1;
     });
-    const total = Math.max(1, filtered.length);
+    const total = Math.max(1, filteredEntries.length);
     container.innerHTML = TIER_META.map((t) => {
       const c = counts[t.key] || 0;
       const pct = Math.round((c / total) * 100);
@@ -465,6 +814,7 @@
     const plotW = width - margin.left - margin.right;
     const plotH = height - margin.top - margin.bottom;
     const roles = ["DA", "DE", "DS"];
+    const roleColor = (r) => state.trackMap[r]?.color || "#38bdf8";
 
     let maxVal = 0;
     skills.forEach((s) => {
@@ -505,7 +855,7 @@
         const y = margin.top + plotH - h;
         barsSvg += `
           <rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(0, h).toFixed(1)}"
-                rx="2" fill="${ROLE_COLORS[r]}" opacity="0.92"></rect>
+                rx="2" fill="${escapeHtml(roleColor(r))}" opacity="0.92"></rect>
         `;
       });
 
@@ -532,7 +882,7 @@
             .map(
               (r) => `
             <div class="tooltip-row">
-              <span style="color:${ROLE_COLORS[r]};">${r}</span>
+              <span style="color:${escapeHtml(roleColor(r))};">${r}</span>
               <span>${s.counts?.[r] || 0} jobs · ${s.pct?.[r] || 0}%</span>
             </div>`
             )
@@ -560,9 +910,9 @@
 
   function formatLocationDisplay(job) {
     const loc = String(job.location || "Unspecified");
-    const parts = loc.split(";").map((s) => s.trim()).filter(Boolean);
+    const parts = loc.split(/[;|]/).map((s) => s.trim()).filter(Boolean);
     if (parts.length > 2) {
-      const label = job.location_bucket === "San Antonio, TX" ? "San Antonio, TX" : parts[0];
+      const label = job.city_label || parts[0];
       return `<span title="${escapeHtml(loc)}">${escapeHtml(label)} <span class="dim">(+${parts.length - 1} locations)</span></span>`;
     }
     if (loc.length > 52) {
@@ -571,40 +921,27 @@
     return escapeHtml(loc);
   }
 
-  function locationHighlightTag(job) {
-    const tags = [];
-    if (job.location_bucket === "San Antonio, TX") {
-      tags.push('<span class="tag-satx">&#9733; San Antonio</span>');
-    } else if (job.location_bucket === "Remote") {
-      tags.push('<span class="tag-remote">Remote US</span>');
-    } else if (job.location_bucket === "US Relocation") {
-      tags.push('<span class="tag-reloc">US Reloc</span>');
-    }
-    if (job.is_100k_plus) {
-      tags.push('<span class="tag-100k">$100k+</span>');
-    }
-    return tags.join(" ");
-  }
-
-  function levelTag(level) {
-    const lv = level || "Mid";
-    const cls = lv === "Entry / New Grad" ? "tag-level tag-entry" : "tag-level";
-    return `<span class="${cls}">${escapeHtml(lv)}</span>`;
-  }
-
   function getTopPicks() {
-    const locRank = { "San Antonio, TX": 0, Remote: 1, "US Relocation": 2, Texas: 3, Other: 4 };
-    const expRank = { "Entry / New Grad": 0, Mid: 1, Senior: 2 };
+    // Prefer the selected Experience Level if user chose one in More Filters; otherwise default to Entry / New Grad -> Mid.
+    const preferredLevel = state.level !== "ALL" ? state.level : "Entry / New Grad";
+    const expRank = (lvl) => {
+      const lv = lvl || "Mid";
+      if (lv === preferredLevel) return 0;
+      if (lv === "Entry / New Grad") return 1;
+      if (lv === "Mid") return 2;
+      return 3;
+    };
 
+    const allowSenior = state.picksIncludeSenior || state.level === "Senior";
     const candidates = (state.data?.jobs || []).filter((job) => {
       if (getJobStatus(job) === "hidden") return false;
       if (Number(job.ghost_score) > 35) return false;
-      if (state.picksScope === "data" && !DATA_ROLES.has(job.role_family)) return false;
+      if (state.picksScope === "data" && !state.dataRoleIds.has(job.role_family)) return false;
       if (SALES_ENG_RE.test(job.title || "") || job.is_sales_eng) return false;
       if (!state.picksIncludeInterns) {
         if (job.is_intern_or_phd || INTERN_PHD_RE.test(job.title || "")) return false;
       }
-      if (!state.picksIncludeSenior) {
+      if (!allowSenior) {
         if ((job.experience_level || "Mid") === "Senior") return false;
         if (SENIOR_GUARD_RE.test(job.title || "")) return false;
       }
@@ -612,22 +949,22 @@
     });
 
     candidates.sort((a, b) => {
-      const ea = expRank[a.experience_level || "Mid"] ?? 2;
-      const eb = expRank[b.experience_level || "Mid"] ?? 2;
+      const ea = expRank(a.experience_level);
+      const eb = expRank(b.experience_level);
       if (ea !== eb) return ea - eb;
 
-      const pa = a.is_100k_plus ? 0 : 1;
-      const pb = b.is_100k_plus ? 0 : 1;
-      if (pa !== pb) return pa - pb;
+      if (Number(a.ghost_score) !== Number(b.ghost_score)) {
+        return Number(a.ghost_score) - Number(b.ghost_score);
+      }
 
-      if (a.ghost_score !== b.ghost_score) return a.ghost_score - b.ghost_score;
       if ((Number(a.days_open) || 0) !== (Number(b.days_open) || 0)) {
         return (Number(a.days_open) || 0) - (Number(b.days_open) || 0);
       }
 
-      const la = locRank[a.location_bucket] ?? 4;
-      const lb = locRank[b.location_bucket] ?? 4;
-      return la - lb;
+      // Mild tie-breaker boost for any disclosed salary (no $100k cliff).
+      const sa = a.has_disclosed_salary || a.annual_salary_mid ? 0 : 1;
+      const sb = b.has_disclosed_salary || b.annual_salary_mid ? 0 : 1;
+      return sa - sb;
     });
 
     const picked = [];
@@ -648,7 +985,7 @@
     el("picks-count").textContent = `${picks.length} Picks`;
     if (!picks.length) {
       grid.innerHTML =
-        '<div class="empty-state" style="grid-column:1/-1;">No matching early-career postings yet. Try toggling "Include Senior" or switching to "All CS Roles".</div>';
+        '<div class="empty-state" style="grid-column:1/-1;">No matching low-risk picks yet. Try toggling "Include Senior" or switching to "All Roles".</div>';
       return;
     }
     grid.innerHTML = picks
@@ -661,9 +998,10 @@
             </div>
             <div class="pick-meta">
               <span>${escapeHtml(job.company)}</span>
-              <span class="badge-role role-${escapeHtml(job.role_family)}">${escapeHtml(job.role_family)}</span>
+              ${getTrackBadge(job.role_family)}
               ${levelTag(job.experience_level)}
-              ${locationHighlightTag(job)}
+              ${workModeTag(job)}
+              ${job.city_label ? `<span class="dim">${escapeHtml(job.city_label)}</span>` : ""}
             </div>
           </div>
           <div class="pick-right">
@@ -685,8 +1023,8 @@
   }
 
   function exportFilteredCsv() {
-    const rows = getFilteredJobs();
-    if (!rows.length) {
+    const entries = getFilteredJobs();
+    if (!entries.length) {
       alert("No filtered jobs to export.");
       return;
     }
@@ -697,7 +1035,9 @@
       "role_family",
       "experience_level",
       "location",
-      "location_bucket",
+      "city_label",
+      "work_mode",
+      "distance_miles",
       "source",
       "ghost_score",
       "risk_tier",
@@ -710,7 +1050,7 @@
       "url",
     ];
     const lines = [headers.join(",")];
-    rows.forEach((j) => {
+    entries.forEach(({ job: j, dist }) => {
       lines.push(
         [
           getJobStatus(j) || "active",
@@ -719,7 +1059,9 @@
           j.role_family,
           j.experience_level || "Mid",
           j.location,
-          j.location_bucket,
+          j.city_label || "",
+          j.work_mode || "",
+          dist !== null && Number.isFinite(dist) ? Math.round(dist) : "",
           j.source,
           j.ghost_score,
           j.risk_tier,
@@ -776,20 +1118,21 @@
     });
   }
 
-  function renderJobTable(filtered) {
+  function renderJobTable(filteredEntries) {
     const tbody = el("job-tbody");
-    el("table-count").textContent = `${filtered.length.toLocaleString("en-US")} posting${filtered.length === 1 ? "" : "s"}`;
+    const totalFiltered = filteredEntries.length;
+    el("table-count").textContent = `${totalFiltered.toLocaleString("en-US")} posting${totalFiltered === 1 ? "" : "s"}`;
 
-    if (!filtered.length) {
+    if (!totalFiltered) {
       tbody.innerHTML =
         '<tr><td colspan="6" class="empty-state">No postings match your current filters.</td></tr>';
       renderPagination(0, 0);
       return;
     }
 
-    const visibleSlice = filtered.slice(0, state.visibleLimit);
+    const visibleSlice = filteredEntries.slice(0, state.visibleLimit);
     const rowsHtml = visibleSlice
-      .map((job) => {
+      .map(({ job, dist }) => {
         const isExpanded = state.expandedUid === job.job_uid;
         const repostTag =
           job.repost_count > 0
@@ -828,6 +1171,11 @@
                </div>`
             : "";
 
+          const distMeta =
+            dist !== null && Number.isFinite(dist) && state.radiusCenter
+              ? `<div><span class="lbl">Distance from ${escapeHtml(state.radiusCenter.label)}</span><span class="mono">${Math.round(dist).toLocaleString("en-US")} mi</span></div>`
+              : "";
+
           detailRow = `
             <tr class="detail-row">
               <td colspan="6">
@@ -843,7 +1191,9 @@
                     <h4>Posting Metadata</h4>
                     <div class="meta-grid">
                       <div><span class="lbl">Source Feed</span>${escapeHtml(job.source)}</div>
-                      <div><span class="lbl">Location Bucket</span>${escapeHtml(job.location_bucket)}</div>
+                      <div><span class="lbl">Work Mode</span>${escapeHtml(job.work_mode || (job.is_remote ? "Remote" : "On-site"))}</div>
+                      <div><span class="lbl">Primary Location</span>${escapeHtml(job.city_label || job.location)}</div>
+                      ${distMeta}
                       <div><span class="lbl">Age Open</span><span class="mono">${escapeHtml(formatAgePlain(job.days_open))}</span></div>
                       <div><span class="lbl">First Seen</span>${formatShortDate(job.first_seen_at)}</div>
                       <div><span class="lbl">Last Seen</span>${formatShortDate(job.last_seen_at)}</div>
@@ -873,11 +1223,7 @@
 
         const jobStatus = getJobStatus(job);
         const rowClass = [
-          job.location_bucket === "San Antonio, TX"
-            ? "satx-row"
-            : job.location_bucket === "Remote"
-            ? "priority-row"
-            : "",
+          jobStatus === "saved" ? "saved-row" : "",
           jobStatus === "hidden" ? "row-hidden" : "",
         ]
           .filter(Boolean)
@@ -894,9 +1240,9 @@
                 <button type="button" class="act-pill ${jobStatus === "hidden" ? "active-hidden" : ""}" data-action="hidden" data-uid="${escapeHtml(job.job_uid)}">${jobStatus === "hidden" ? "Unhide" : "Hide"}</button>
               </div>
             </td>
-            <td><span class="badge-role role-${escapeHtml(job.role_family)}">${escapeHtml(job.role_family)}</span></td>
+            <td>${getTrackBadge(job.role_family)}</td>
             <td>
-              <div>${formatLocationDisplay(job)} ${locationHighlightTag(job)}</div>
+              <div>${formatLocationDisplay(job)} ${workModeTag(job)} ${distanceTag(dist)}</div>
               <div class="job-sub">${escapeHtml(job.source)}</div>
             </td>
             <td class="mono">${formatSalaryRange(job)}</td>
@@ -937,10 +1283,33 @@
       });
     });
 
-    renderPagination(filtered.length, visibleSlice.length);
+    renderPagination(totalFiltered, visibleSlice.length);
+  }
+
+  function renderRadiusUI() {
+    const row = el("radius-row");
+    const show = state.whereMode === "RADIUS";
+    row.hidden = !show;
+
+    const miles = currentRadiusMiles();
+    el("radius-value-pill").textContent = formatRadiusLabel(miles);
+    el("radius-slider").value = String(state.radiusIndex);
+
+    const hint = el("radius-resolved-label");
+    if (state.radiusCenter) {
+      hint.textContent = `Centered on ${state.radiusCenter.label}`;
+      hint.classList.remove("warn");
+    } else if (state.radiusCityQuery.trim()) {
+      hint.textContent = "City or ZIP not found — try e.g. San Antonio, TX or 78205";
+      hint.classList.add("warn");
+    } else {
+      hint.textContent = "Enter a US city, state, or 5-digit ZIP";
+      hint.classList.remove("warn");
+    }
   }
 
   function renderAll() {
+    updateMoreFiltersBadge();
     const filtered = getFilteredJobs();
     renderStatusSummary();
     renderKPIs(filtered);
@@ -948,29 +1317,108 @@
     renderJobTable(filtered);
   }
 
-  function bindControls() {
-    document.querySelectorAll(".role-btn").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        document.querySelectorAll(".role-btn").forEach((b) => b.classList.remove("active"));
-        btn.classList.add("active");
-        state.role = btn.dataset.role;
+  // ---------- Autocomplete ----------
+
+  function closeAutocomplete() {
+    const list = el("city-suggestions");
+    if (list) {
+      list.hidden = true;
+      list.innerHTML = "";
+    }
+  }
+
+  function openAutocomplete(query) {
+    const list = el("city-suggestions");
+    if (!list) return;
+    const matches = suggestCities(query, 8);
+    if (!matches.length) {
+      closeAutocomplete();
+      return;
+    }
+    list.innerHTML = matches
+      .map(
+        (m, idx) =>
+          `<li class="autocomplete-item" role="option" data-idx="${idx}" data-label="${escapeHtml(m.label)}">
+            <span>${escapeHtml(m.label)}</span>
+            <span class="dim mono" style="font-size:11px;">${escapeHtml(m.sub || "")}</span>
+          </li>`
+      )
+      .join("");
+    list.hidden = false;
+    list.querySelectorAll(".autocomplete-item").forEach((item) => {
+      item.addEventListener("mousedown", (evt) => {
+        evt.preventDefault();
+        const lbl = item.dataset.label;
+        state.radiusCityQuery = lbl;
+        el("radius-city-input").value = lbl;
+        state.radiusCenter = resolveGeoQuery(lbl);
         state.visibleLimit = PAGE_SIZE;
-        state.expandedUid = null;
+        closeAutocomplete();
+        renderRadiusUI();
         renderAll();
       });
+    });
+  }
+
+  // ---------- Controls Binding ----------
+
+  function bindControls() {
+    el("search-input").addEventListener("input", (e) => {
+      state.search = e.target.value;
+      state.visibleLimit = PAGE_SIZE;
+      renderAll();
+    });
+
+    el("where-mode").addEventListener("change", (e) => {
+      state.whereMode = e.target.value;
+      if (state.whereMode === "RADIUS" && !state.radiusCenter) {
+        state.radiusCenter = resolveGeoQuery(state.radiusCityQuery);
+      }
+      state.visibleLimit = PAGE_SIZE;
+      state.expandedUid = null;
+      renderRadiusUI();
+      renderAll();
+    });
+
+    const cityInput = el("radius-city-input");
+    cityInput.value = state.radiusCityQuery;
+    cityInput.addEventListener("input", (e) => {
+      state.radiusCityQuery = e.target.value;
+      state.radiusCenter = resolveGeoQuery(state.radiusCityQuery);
+      state.visibleLimit = PAGE_SIZE;
+      openAutocomplete(state.radiusCityQuery);
+      renderRadiusUI();
+      renderAll();
+    });
+    cityInput.addEventListener("focus", () => openAutocomplete(state.radiusCityQuery));
+    cityInput.addEventListener("blur", () => setTimeout(closeAutocomplete, 120));
+
+    el("radius-slider").addEventListener("input", (e) => {
+      state.radiusIndex = Number(e.target.value);
+      state.visibleLimit = PAGE_SIZE;
+      renderRadiusUI();
+      renderAll();
+    });
+
+    el("radius-include-remote").addEventListener("change", (e) => {
+      state.radiusIncludeRemote = Boolean(e.target.checked);
+      state.visibleLimit = PAGE_SIZE;
+      renderAll();
+    });
+
+    const moreBtn = el("more-filters-btn");
+    const drawer = el("more-filters-drawer");
+    moreBtn.addEventListener("click", () => {
+      state.drawerOpen = !state.drawerOpen;
+      drawer.hidden = !state.drawerOpen;
+      moreBtn.setAttribute("aria-expanded", String(state.drawerOpen));
     });
 
     el("level-filter").addEventListener("change", (e) => {
       state.level = e.target.value;
       state.visibleLimit = PAGE_SIZE;
       state.expandedUid = null;
-      renderAll();
-    });
-
-    el("loc-filter").addEventListener("change", (e) => {
-      state.location = e.target.value;
-      state.visibleLimit = PAGE_SIZE;
-      state.expandedUid = null;
+      renderTopPicks();
       renderAll();
     });
 
@@ -1004,12 +1452,6 @@
       renderAll();
     });
 
-    el("search-input").addEventListener("input", (e) => {
-      state.search = e.target.value;
-      state.visibleLimit = PAGE_SIZE;
-      renderAll();
-    });
-
     const mySkillsInput = el("my-skills-input");
     mySkillsInput.value = state.mySkillsRaw;
     mySkillsInput.addEventListener("input", (e) => {
@@ -1029,28 +1471,35 @@
     el("reset-btn").addEventListener("click", () => {
       state.role = "ALL";
       state.level = "ALL";
-      state.location = "ALL";
+      state.whereMode = "ANYWHERE";
+      state.radiusCityQuery = state.data?.default_location || "San Antonio, TX";
+      state.radiusCenter = resolveGeoQuery(state.radiusCityQuery);
+      state.radiusIndex = 2;
+      state.radiusIncludeRemote = false;
       state.minSalary = 0;
       state.includeUndisclosedSalary = true;
       state.statusFilter = "ACTIVE";
       state.maxScore = 100;
       state.search = "";
       state.sortBy = "ghost_score";
-      state.sortDir = "desc";
+      state.sortDir = "asc";
       state.visibleLimit = PAGE_SIZE;
       state.expandedUid = null;
-      document.querySelectorAll(".role-btn").forEach((b) => {
-        b.classList.toggle("active", b.dataset.role === "ALL");
-      });
+
+      el("search-input").value = "";
+      el("where-mode").value = "ANYWHERE";
+      el("radius-city-input").value = state.radiusCityQuery;
+      el("radius-include-remote").checked = false;
       el("level-filter").value = "ALL";
-      el("loc-filter").value = "ALL";
       el("salary-filter").value = "0";
       el("include-undisclosed-salary").checked = true;
       el("status-filter").value = "ACTIVE";
-      el("sort-select").value = "ghost_score:desc";
+      el("sort-select").value = "ghost_score:asc";
       el("score-filter").value = "100";
       el("score-val").textContent = "100";
-      el("search-input").value = "";
+      renderTrackPills();
+      renderRadiusUI();
+      renderTopPicks();
       renderAll();
     });
 
@@ -1096,46 +1545,25 @@
     });
   }
 
-  const REMOTE_DATA_URL =
-    "https://raw.githubusercontent.com/RedCombat/ghostjob-radar/main/dashboard/data.json";
-
-  async function tryRefreshRemoteData() {
-    if (!window.location.protocol.startsWith("http")) return;
-    // Skip remote check on localhost so local QA stays completely isolated
-    if (window.location.hostname === "127.0.0.1" || window.location.hostname === "localhost") return;
-    try {
-      const resp = await fetch(REMOTE_DATA_URL, { cache: "no-store" });
-      if (!resp.ok) return;
-      const fresh = await resp.json();
-      if (
-        fresh &&
-        fresh.generated_at &&
-        (!state.data?.generated_at || new Date(fresh.generated_at) > new Date(state.data.generated_at))
-      ) {
-        state.data = fresh;
-        renderHeader();
-        renderTopPicks();
-        renderQualitySummary();
-        renderSkillChart();
-        renderAll();
-      }
-    } catch {
-      // Keep bundled local data.js silently if offline or rate-limited
-    }
-  }
-
   async function init() {
     try {
-      state.data = await loadData();
+      const [data, citiesData] = await Promise.all([loadData(), loadCitiesData()]);
+      state.data = data;
+      state.citiesData = citiesData;
+      state.cityIndex = buildCityIndex(citiesData);
+      state.radiusCityQuery = data?.default_location || citiesData?.default_location || "San Antonio, TX";
+      state.radiusCenter = resolveGeoQuery(state.radiusCityQuery);
+      initTracks();
       loadStatuses();
       loadMySkills();
       renderHeader();
+      renderTrackPills();
+      renderRadiusUI();
       renderTopPicks();
       renderQualitySummary();
       renderSkillChart();
       bindControls();
       renderAll();
-      tryRefreshRemoteData();
     } catch (err) {
       document.querySelector(".container").innerHTML = `
         <div class="card" style="margin-top:40px;text-align:center;">

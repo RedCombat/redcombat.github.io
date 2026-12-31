@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ghostjob-radar — Data Job Integrity &amp; Skill Demand Dashboard</title>
+  <title>ghostjob-radar — CS &amp; Data Job Integrity Board</title>
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
@@ -22,7 +22,7 @@
         </div>
         <div>
           <h1>ghostjob-radar</h1>
-          <p>Data Job Integrity Scoring, Repost Detection &amp; Real-Time Skill Demand</p>
+          <p>CS &amp; Data Job Board with Ghost Risk Scoring, Repost Detection &amp; Skill Demand</p>
         </div>
       </div>
       <div class="topbar-meta">
@@ -62,12 +62,12 @@
     <section class="card picks-card" aria-label="Top 10 Picks">
       <div class="card-header">
         <div>
-          <h2 class="card-title">Top 10 Picks — Nationwide US New-Grad &amp; Early-Career (Max 1 per Company · Risk ≤ 35)</h2>
-          <p class="card-subtitle">Prioritizes Entry/New Grad &gt; Mid, $100k+ disclosed salary bonus, lowest ghost risk, and freshness</p>
+          <h2 class="card-title">Top 10 Picks — Early-Career &amp; Low Ghost Risk (Max 1 per Company · Risk ≤ 35)</h2>
+          <p class="card-subtitle">Ranked by Entry/New Grad fit (or selected level) → ghost risk → freshness → mild boost for disclosed salary</p>
         </div>
         <div class="picks-controls">
-          <div class="segmented" role="group" aria-label="Top 10 role scope">
-            <button class="picks-scope-btn active" data-scope="all">All CS Roles</button>
+          <div id="picks-scope-group" class="segmented" role="group" aria-label="Top 10 role scope">
+            <button class="picks-scope-btn active" data-scope="all">All Roles</button>
             <button class="picks-scope-btn" data-scope="data">Data Roles</button>
           </div>
           <label class="toggle-pill" title="Include Intern, Co-op, PhD, and Master's-only roles in Top 10">
@@ -147,84 +147,175 @@
         </div>
       </div>
 
-      <div class="filters">
-        <div class="filter-group">
-          <span class="filter-label">Role</span>
-          <button class="role-btn active" data-role="ALL">All</button>
-          <button class="role-btn" data-role="DA">DA</button>
-          <button class="role-btn" data-role="DE">DE</button>
-          <button class="role-btn" data-role="DS">DS</button>
-          <button class="role-btn" data-role="AE">AE</button>
-          <button class="role-btn" data-role="CS">CS / SWE</button>
+      <div class="search-shell">
+        <!-- Primary "What + Where + More Filters" Row -->
+        <div class="search-bar-primary">
+          <div class="search-field field-what">
+            <label for="search-input" class="field-label">What</label>
+            <input
+              id="search-input"
+              class="field-input"
+              type="search"
+              placeholder="Job title, keyword, company, or skill (e.g. Software Engineer, Python, Cloud)"
+              aria-label="What job title, keyword, or skill"
+            />
+          </div>
+
+          <div class="search-field field-where">
+            <label for="where-mode" class="field-label">Where</label>
+            <select id="where-mode" class="field-select" aria-label="Where location mode">
+              <option value="ANYWHERE">Anywhere (All US)</option>
+              <option value="REMOTE">Remote Only</option>
+              <option value="RADIUS">Within X miles of…</option>
+              <option value="HYBRID_ONSITE">Hybrid / On-site Only</option>
+            </select>
+          </div>
+
+          <div class="search-bar-actions">
+            <button
+              id="more-filters-btn"
+              class="btn-more-filters"
+              type="button"
+              aria-expanded="false"
+              aria-controls="more-filters-drawer"
+            >
+              <span>More Filters</span>
+              <span id="more-filters-badge" class="filter-count-badge" hidden>0</span>
+              <span class="drawer-caret" aria-hidden="true">&#9662;</span>
+            </button>
+            <button id="reset-btn" class="btn-reset" type="button">Reset</button>
+          </div>
         </div>
 
-        <div class="filter-group">
-          <span class="filter-label">Level</span>
-          <select id="level-filter" class="select" aria-label="Filter by experience level">
-            <option value="ALL">All Levels</option>
-            <option value="Entry / New Grad">Entry / New Grad</option>
-            <option value="Mid">Mid</option>
-            <option value="Senior">Senior</option>
-          </select>
-        </div>
+        <!-- Contextual City / ZIP + Mile Radius Controls -->
+        <div id="radius-row" class="radius-row" hidden>
+          <div class="radius-city-wrap">
+            <label for="radius-city-input" class="field-label">City or ZIP</label>
+            <input
+              id="radius-city-input"
+              class="field-input"
+              type="text"
+              autocomplete="off"
+              placeholder="San Antonio, TX or 78205"
+              aria-label="Center city or ZIP code"
+              aria-autocomplete="list"
+              aria-controls="city-suggestions"
+            />
+            <ul id="city-suggestions" class="autocomplete-list" role="listbox" hidden></ul>
+            <span id="radius-resolved-label" class="resolved-hint"></span>
+          </div>
 
-        <div class="filter-group">
-          <span class="filter-label">Location</span>
-          <select id="loc-filter" class="select" aria-label="Filter by location">
-            <option value="ALL">All US</option>
-            <option value="Remote">Remote US</option>
-            <option value="RELOC_100K">Relocation ($100k+ US)</option>
-            <option value="Texas">Texas</option>
-            <option value="San Antonio, TX">San Antonio, TX</option>
-          </select>
-        </div>
+          <div class="radius-slider-wrap">
+            <div class="radius-slider-head">
+              <label for="radius-slider" class="field-label">Distance Radius</label>
+              <span id="radius-value-pill" class="radius-pill">50 mi</span>
+            </div>
+            <input
+              id="radius-slider"
+              type="range"
+              min="0"
+              max="6"
+              step="1"
+              value="2"
+              aria-label="Distance radius in miles"
+            />
+            <div class="radius-ticks" aria-hidden="true">
+              <span>10 mi</span>
+              <span>25 mi</span>
+              <span>50 mi</span>
+              <span>100 mi</span>
+              <span>250 mi</span>
+              <span>500 mi</span>
+              <span>Anywhere</span>
+            </div>
+          </div>
 
-        <div class="filter-group">
-          <span class="filter-label">Min Salary</span>
-          <select id="salary-filter" class="select" aria-label="Minimum disclosed salary">
-            <option value="0">Any</option>
-            <option value="80000">$80k+</option>
-            <option value="100000">$100k+</option>
-            <option value="120000">$120k+</option>
-            <option value="150000">$150k+</option>
-          </select>
-          <label class="toggle-pill" title="Keep postings without a disclosed salary band when filtering by minimum salary">
-            <input id="include-undisclosed-salary" type="checkbox" checked />
-            <span>Include undisclosed</span>
+          <label class="toggle-pill radius-remote-toggle" title="Also include Remote US postings alongside jobs within this radius">
+            <input id="radius-include-remote" type="checkbox" />
+            <span>Include Remote</span>
           </label>
         </div>
 
-        <div class="filter-group">
-          <span class="filter-label">Status</span>
-          <select id="status-filter" class="select" aria-label="Filter by saved/applied/hidden status">
-            <option value="ACTIVE">Active (Hide Dismissed)</option>
-            <option value="saved">Saved</option>
-            <option value="applied">Applied</option>
-            <option value="hidden">Hidden</option>
-            <option value="ALL">All (Incl. Hidden)</option>
-          </select>
-        </div>
+        <!-- Quick Track Pills (rendered dynamically from config/sources.yaml) -->
+        <div id="track-pills-row" class="track-pills-row" role="group" aria-label="Role track filter"></div>
 
-        <div class="filter-group range-wrap">
-          <span class="filter-label">Max Risk</span>
-          <input id="score-filter" type="range" min="0" max="100" value="100" aria-label="Maximum ghost score" />
-          <span id="score-val" class="range-val">100</span>
-        </div>
+        <!-- Collapsible More Filters Drawer -->
+        <div id="more-filters-drawer" class="more-filters-drawer" hidden>
+          <div class="drawer-grid">
+            <div class="filter-group drawer-item">
+              <label for="level-filter" class="filter-label">Experience Level</label>
+              <select id="level-filter" class="select" aria-label="Filter by experience level">
+                <option value="ALL">All Levels</option>
+                <option value="Entry / New Grad">Entry / New Grad</option>
+                <option value="Mid">Mid</option>
+                <option value="Senior">Senior</option>
+              </select>
+            </div>
 
-        <input id="search-input" class="input input-search" type="search" placeholder="Search title, company, or skill (e.g. dbt, Snowflake)..." aria-label="Search postings" />
-        <input id="my-skills-input" class="input input-skills" type="text" placeholder="My skills: Python, SQL, Go, Pandas, scikit-learn..." aria-label="My skills comma-separated" title="Comma-separated skills persisted locally to score each job row" />
-        <div class="filter-group">
-          <span class="filter-label">Sort</span>
-          <select id="sort-select" class="select" aria-label="Sort postings">
-            <option value="ghost_score:desc">Risk: High → Low</option>
-            <option value="ghost_score:asc">Risk: Low → High</option>
-            <option value="days_open:asc">Freshest First</option>
-            <option value="days_open:desc">Oldest First</option>
-            <option value="annual_salary_mid:desc">Highest Salary</option>
-            <option value="skill_match:desc">Best Skill Match</option>
-          </select>
+            <div class="filter-group drawer-item">
+              <label for="score-filter" class="filter-label">Max Ghost Risk</label>
+              <div class="range-wrap">
+                <input id="score-filter" type="range" min="0" max="100" value="100" aria-label="Maximum ghost score" />
+                <span id="score-val" class="range-val">100</span>
+              </div>
+            </div>
+
+            <div class="filter-group drawer-item">
+              <label for="salary-filter" class="filter-label">Min Salary</label>
+              <div class="salary-control-row">
+                <select id="salary-filter" class="select" aria-label="Minimum disclosed salary">
+                  <option value="0">Any</option>
+                  <option value="60000">$60k+</option>
+                  <option value="80000">$80k+</option>
+                  <option value="90000">$90k+</option>
+                  <option value="100000">$100k+</option>
+                  <option value="120000">$120k+</option>
+                  <option value="150000">$150k+</option>
+                </select>
+                <label class="toggle-pill" title="Keep postings without a listed salary so strong roles aren't hidden">
+                  <input id="include-undisclosed-salary" type="checkbox" checked />
+                  <span>Include undisclosed salary</span>
+                </label>
+              </div>
+            </div>
+
+            <div class="filter-group drawer-item">
+              <label for="status-filter" class="filter-label">Status</label>
+              <select id="status-filter" class="select" aria-label="Filter by saved, applied, or hidden status">
+                <option value="ACTIVE">Active (Hide Dismissed)</option>
+                <option value="saved">Saved</option>
+                <option value="applied">Applied</option>
+                <option value="hidden">Hidden</option>
+                <option value="ALL">All (Incl. Hidden)</option>
+              </select>
+            </div>
+
+            <div class="filter-group drawer-item">
+              <label for="sort-select" class="filter-label">Sort By</label>
+              <select id="sort-select" class="select" aria-label="Sort postings">
+                <option value="ghost_score:asc">Risk: Low → High</option>
+                <option value="ghost_score:desc">Risk: High → Low</option>
+                <option value="days_open:asc">Freshest First</option>
+                <option value="days_open:desc">Oldest First</option>
+                <option value="annual_salary_mid:desc">Highest Salary</option>
+                <option value="distance:asc">Nearest First</option>
+                <option value="skill_match:desc">Best Skill Match</option>
+              </select>
+            </div>
+
+            <div class="filter-group drawer-item drawer-skills">
+              <label for="my-skills-input" class="filter-label">My Skills</label>
+              <input
+                id="my-skills-input"
+                class="input input-skills"
+                type="text"
+                placeholder="Python, SQL, Go, Pandas, scikit-learn..."
+                aria-label="My skills comma-separated"
+                title="Comma-separated skills persisted locally to score each job row"
+              />
+            </div>
+          </div>
         </div>
-        <button id="reset-btn" class="btn-reset" type="button">Reset</button>
       </div>
 
       <div class="table-wrap">
@@ -253,7 +344,8 @@
 
   <div id="chart-tooltip" class="tooltip" role="tooltip"></div>
 
-  <!-- data.js enables instant zero-CORS offline viewing via file://; falls back to fetch('./data.json') on HTTP -->
+  <!-- data.js & us_cities.js enable zero-CORS offline viewing via file://; fall back to JSON fetch on HTTP -->
+  <script src="./us_cities.js"></script>
   <script src="./data.js"></script>
   <script src="./app.js"></script>
 </body>
