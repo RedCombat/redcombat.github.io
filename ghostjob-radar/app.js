@@ -469,7 +469,7 @@
     else if (eb === EXP_BUCKET_MID) cls = "tag-level tag-exp-mid";
     else if (eb === EXP_BUCKET_SENIOR) cls = "tag-level tag-exp-senior";
 
-    const badge = `<span class="${cls}" title="${escapeHtml(eb)}${job.min_years_exp != null ? ` (parsed min ${job.min_years_exp} yr)` : ""}">${escapeHtml(expBadgeText(job))}</span>`;
+    const badge = `<span class="${cls}" title="${escapeHtml(eb)}${job.min_years_exp != null ? ` (parsed min ${job.min_years_exp} yr)` : ""}${job.preferred_years_exp != null ? ` · pref ${job.preferred_years_exp}+ yr` : ""}${job.exp_reason ? ` — ${escapeHtml(job.exp_reason)}` : ""}">${escapeHtml(expBadgeText(job))}</span>`;
     const cohort = job.cohort_year
       ? ` <span class="tag-level tag-cohort" title="${escapeHtml(job.cohort_year)} new-grad cohort">${escapeHtml(job.cohort_year)} Grad</span>`
       : "";
@@ -618,6 +618,7 @@
           job.work_mode || "",
           job.experience_level || "",
           job.exp_bucket || "",
+          job.exp_reason || "",
           job.cohort_year ? `${job.cohort_year} grad` : "",
           job.internship_eligibility || "",
           job.eligibility_reason || "",
@@ -1158,6 +1159,8 @@
       "role_family",
       "exp_bucket",
       "min_years_exp",
+      "preferred_years_exp",
+      "exp_reason",
       "cohort_year",
       "internship_eligibility",
       "eligibility_reason",
@@ -1187,6 +1190,8 @@
           j.role_family,
           j.exp_bucket || EXP_BUCKET_UNSPECIFIED,
           j.min_years_exp ?? "",
+          j.preferred_years_exp ?? "",
+          j.exp_reason || "",
           j.cohort_year || "",
           j.internship_eligibility || "",
           j.eligibility_reason || "",
@@ -1338,7 +1343,7 @@
                     <div class="skill-chips">${skillsHtml}</div>
                     <h4>Posting Metadata</h4>
                     <div class="meta-grid">
-                      <div><span class="lbl">Experience Bucket</span>${escapeHtml(jobExpBucket(job))}${job.min_years_exp != null ? ` (min ${job.min_years_exp} yr)` : ""}</div>
+                      <div style="grid-column:1/-1;"><span class="lbl">Experience Bucket</span>${escapeHtml(jobExpBucket(job))}${job.min_years_exp != null ? ` (min ${job.min_years_exp} yr)` : ""}${job.preferred_years_exp != null ? ` <span class="dim">· pref ${job.preferred_years_exp}+ yr</span>` : ""}${job.exp_reason ? `<div class="exp-reason-quote">&ldquo;${escapeHtml(job.exp_reason)}&rdquo;</div>` : ""}</div>
                       <div><span class="lbl">Source Feed</span>${escapeHtml(job.source)}</div>
                       <div><span class="lbl">Work Mode</span>${escapeHtml(job.work_mode || (job.is_remote ? "Remote" : "On-site"))}</div>
                       <div><span class="lbl">Primary Location</span>${escapeHtml(job.city_label || job.location)}</div>
