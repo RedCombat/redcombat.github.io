@@ -81,6 +81,7 @@
     picksIncludeSenior: false,
     picksIncludeInterns: false,
     picksShowEnrollment: false,
+    showGradDegreeRoles: false,
     statuses: {},         // canonicalKey -> "saved" | "applied" | "hidden"
   };
 
@@ -473,7 +474,19 @@
     const cohort = job.cohort_year
       ? ` <span class="tag-level tag-cohort" title="${escapeHtml(job.cohort_year)} new-grad cohort">${escapeHtml(job.cohort_year)} Grad</span>`
       : "";
-    return badge + cohort + internshipEligibilityTag(job);
+    return badge + cohort + degreeLevelTag(job) + internshipEligibilityTag(job);
+  }
+
+  function isGradDegreeOnlyJob(job) {
+    return Boolean(job.is_grad_degree_only || job.degree_level);
+  }
+
+  function degreeLevelTag(job) {
+    if (isInternshipJob(job) || !isGradDegreeOnlyJob(job)) return "";
+    const label = job.degree_level || "Grad-Degree Required";
+    const reason = job.degree_reason || "";
+    const titleAttr = reason ? ` title="${escapeHtml(reason)}"` : "";
+    return ` <span class="tag-level tag-elig-bad"${titleAttr}>${escapeHtml(label)}</span>`;
   }
 
   function isInternshipJob(job) {
@@ -568,6 +581,13 @@
     for (const job of state.data?.jobs || []) {
       if (state.role !== "ALL" && job.role_family !== state.role) continue;
       if (!matchesExpFilter(job, state.level)) continue;
+      if (
+        state.level === EXP_BUCKET_FIRST_JOB &&
+        !state.showGradDegreeRoles &&
+        isGradDegreeOnlyJob(job)
+      ) {
+        continue;
+      }
       if (!passesInternshipGate(job)) continue;
       if (Number(job.ghost_score) > state.maxScore) continue;
 
@@ -619,6 +639,8 @@
           job.experience_level || "",
           job.exp_bucket || "",
           job.exp_reason || "",
+          job.degree_level || "",
+          job.degree_reason || "",
           job.cohort_year ? `${job.cohort_year} grad` : "",
           job.internship_eligibility || "",
           job.eligibility_reason || "",
@@ -1060,6 +1082,7 @@
       const eb = jobExpBucket(job);
       if (!allowedBuckets.has(eb)) return false;
       if (!state.picksIncludeSenior) {
+        if (isGradDegreeOnlyJob(job) && !state.showGradDegreeRoles) return false;
         if (job.min_years_exp != null && Number(job.min_years_exp) >= 3) return false;
         if ((job.experience_level || "") === "Senior") return false;
         if (SENIOR_GUARD_RE.test(job.title || "")) return false;
@@ -1161,6 +1184,8 @@
       "min_years_exp",
       "preferred_years_exp",
       "exp_reason",
+      "degree_level",
+      "degree_reason",
       "cohort_year",
       "internship_eligibility",
       "eligibility_reason",
@@ -1192,6 +1217,8 @@
           j.min_years_exp ?? "",
           j.preferred_years_exp ?? "",
           j.exp_reason || "",
+          j.degree_level || "",
+          j.degree_reason || "",
           j.cohort_year || "",
           j.internship_eligibility || "",
           j.eligibility_reason || "",
@@ -1343,7 +1370,7 @@
                     <div class="skill-chips">${skillsHtml}</div>
                     <h4>Posting Metadata</h4>
                     <div class="meta-grid">
-                      <div style="grid-column:1/-1;"><span class="lbl">Experience Bucket</span>${escapeHtml(jobExpBucket(job))}${job.min_years_exp != null ? ` (min ${job.min_years_exp} yr)` : ""}${job.preferred_years_exp != null ? ` <span class="dim">· pref ${job.preferred_years_exp}+ yr</span>` : ""}${job.exp_reason ? `<div class="exp-reason-quote">&ldquo;${escapeHtml(job.exp_reason)}&rdquo;</div>` : ""}</div>
+                      <div style="grid-column:1/-1;"><span class="lbl">Experience Bucket</span>${escapeHtml(jobExpBucket(job))}${job.min_years_exp != null ? ` (min ${job.min_years_exp} yr)` : ""}${job.preferred_years_exp != null ? ` <span class="dim">· pref ${job.preferred_years_exp}+ yr</span>` : ""}${job.degree_level ? ` · <span class="deg-req-note">${escapeHtml(job.degree_level)}</span>` : ""}${job.exp_reason ? `<div class="exp-reason-quote">&ldquo;${escapeHtml(job.exp_reason)}&rdquo;</div>` : ""}${job.degree_reason ? `<div class="exp-reason-quote">Degree: &ldquo;${escapeHtml(job.degree_reason)}&rdquo;</div>` : ""}</div>
                       <div><span class="lbl">Source Feed</span>${escapeHtml(job.source)}</div>
                       <div><span class="lbl">Work Mode</span>${escapeHtml(job.work_mode || (job.is_remote ? "Remote" : "On-site"))}</div>
                       <div><span class="lbl">Primary Location</span>${escapeHtml(job.city_label || job.location)}</div>
@@ -1462,8 +1489,50 @@
     }
   }
 
+  function renderTrackExpSummary() {
+    const strip = el("exp-track-summary");
+    if (!strip) return;
+    const matrix = {};
+    state.tracks.forEach((t) => {
+      matrix[t.id] = { fj: 0, ef: 0, un: 0, gradHidden: 0 };
+    });
+    (state.data?.jobs || []).forEach((job) => {
+      if (getJobStatus(job) === "hidden") return;
+      if (!passesInternshipGate(job)) return;
+      const cell = matrix[job.role_family] || (matrix[job.role_family] = { fj: 0, ef: 0, un: 0, gradHidden: 0 });
+      const eb = jobExpBucket(job);
+      if (eb === EXP_BUCKET_FIRST_JOB) {
+        if (isGradDegreeOnlyJob(job) && !state.showGradDegreeRoles) {
+          cell.gradHidden++;
+        } else {
+          cell.fj++;
+          cell.ef++;
+        }
+      } else if (eb === EXP_BUCKET_JUNIOR) {
+        cell.ef++;
+      } else if (eb === EXP_BUCKET_UNSPECIFIED) {
+        cell.un++;
+      }
+    });
+
+    const totalGradHidden = Object.values(matrix).reduce((s, c) => s + c.gradHidden, 0);
+    const pills = state.tracks
+      .map((t) => {
+        const c = matrix[t.id] || { fj: 0, ef: 0, un: 0 };
+        const dot = `<span class="summary-dot" style="background:${escapeHtml(t.color)};"></span>`;
+        return `<span class="track-exp-pill" title="${escapeHtml(t.label)}: ${c.fj} in 0–1 yr, ${c.ef} in 0–2 yr, ${c.un} with exp not listed">${dot}<strong>${escapeHtml(t.label)}</strong> <span class="mono">${c.fj} / ${c.ef} / ${c.un}</span></span>`;
+      })
+      .join("");
+    const gradNote =
+      !state.showGradDegreeRoles && totalGradHidden > 0
+        ? `<span class="track-exp-note">${totalGradHidden} PhD/Master&#39;s-only hidden in 0–1 yr</span>`
+        : "";
+    strip.innerHTML = `<span class="track-exp-key">0–1 yr / 0–2 yr / Exp not listed:</span>${pills}${gradNote}`;
+  }
+
   function renderAll() {
     updateMoreFiltersBadge();
+    renderTrackExpSummary();
     const filtered = getFilteredJobs();
     renderStatusSummary();
     renderKPIs(filtered);
@@ -1653,6 +1722,7 @@
       state.picksIncludeInterns = false;
       state.picksShowEnrollment = false;
       state.picksIncludeSenior = false;
+      state.showGradDegreeRoles = false;
 
       el("search-input").value = "";
       el("where-mode").value = "ANYWHERE";
@@ -1669,6 +1739,7 @@
       el("picks-show-enrollment").checked = false;
       el("show-enrollment-wrap").hidden = true;
       el("picks-include-senior").checked = false;
+      el("show-grad-roles").checked = false;
       syncExpFilterUI();
       renderTrackPills();
       renderRadiusUI();
@@ -1727,6 +1798,14 @@
     el("picks-include-senior").addEventListener("change", (e) => {
       state.picksIncludeSenior = Boolean(e.target.checked);
       renderTopPicks();
+    });
+
+    el("show-grad-roles").addEventListener("change", (e) => {
+      state.showGradDegreeRoles = Boolean(e.target.checked);
+      state.visibleLimit = PAGE_SIZE;
+      state.expandedUid = null;
+      renderTopPicks();
+      renderAll();
     });
 
     document.querySelectorAll(".metric-btn").forEach((btn) => {

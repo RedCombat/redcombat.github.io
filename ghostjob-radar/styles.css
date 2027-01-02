@@ -1419,6 +1419,58 @@ tr.detail-row td {
   line-height: 1.35;
 }
 
+.deg-req-note {
+  color: #fca5a5;
+  font-weight: 600;
+}
+
+.exp-grad-toggle {
+  margin-left: auto;
+}
+
+.exp-track-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  background: rgba(15, 23, 42, 0.55);
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.track-exp-key {
+  color: var(--text-dim);
+  font-weight: 500;
+}
+
+.track-exp-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(30, 41, 59, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  color: var(--text);
+}
+
+.summary-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+.track-exp-note {
+  margin-left: auto;
+  color: #fca5a5;
+  font-size: 11px;
+}
+
 .btn-source {
   display: inline-flex;
   align-items: center;
